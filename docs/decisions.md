@@ -166,3 +166,15 @@ Owner decision (2026-12-16). All findings F1 to F8 of
 
 An independent review of the original plan follows; its results are
 recorded here when they arrive.
+
+## D12: No ControlMaster; one ssh process per mount
+
+Owner decision (2026-12-16), security review A1. Fernwerk passes
+`-o ControlMaster=no -o ControlPath=none`: no control socket exists that
+other processes of the user could use without a new Touch ID
+confirmation. Each mount has one ssh process, owned by fernwerkd and used by
+that mount's FernwerkSFTP service. Metadata requests go ahead of bulk data:
+data requests in flight are capped per transfer so a listing waits for at
+most one window. This replaces plan 6.3 (control session plus two transfer
+sessions) and the ControlPath parts of 6.1; the throughput target of M6
+still applies (the `sftp` CLI also uses one channel).
