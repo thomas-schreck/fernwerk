@@ -138,3 +138,12 @@ commits straight on `main`, at least one per milestone; no GitHub repository,
 issues or pull requests yet. From v0.1 on, the siblings' GOVERNANCE process
 applies (issue first, one pull request per issue, squash merge by the
 maintainer, required CI checks).
+
+## D10: Tests against the test host are app tests
+
+Owner decision (2026-12-16). The integration tests connect to
+`FERNWERK_TEST_HOST` (a lab server) and work in
+`FERNWERK_TEST_PATH` (a test folder) as an ordinary SFTP client.
+They are not server administration: no journal lines, no host notes. The
+limits of plan section 11 stay: only the test host, only inside
+`<path>/fernwerk-test-<uuid>/`, and only that directory is deleted.
