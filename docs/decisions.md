@@ -199,3 +199,22 @@ applies automatically (it only reduces access).
 
 Owner decision (2026-12-16): A2 to A6, A8, A10 to A12 of
 `docs/security-review.md` are corrections of the plan, as written there.
+
+## D16: Choices made while writing plan version 2 (for owner review)
+
+- The SFTP worker is a child process per mount that calls `sandbox_init`
+  (hexwerk #129 pattern), not an XPC service: XPC services run one instance
+  per client, not per mount.
+- Per-role rights through two Mach services (`files`, `control`), each with
+  one pinned requirement; public API only.
+- `ssh_auth_sock` dropped as well (independent review L1): S3 showed the
+  launchd agent socket works; `IdentityAgent` covers other setups.
+- Colliding names: none is shown (independent review M4), stricter than
+  A8.
+- Final mode of new files and of files replacing another user's file: 0644
+  (temporary file 0600 during upload).
+- No ad-hoc builds: every bundle build is signed with the Developer ID, so
+  no weaker requirement exists in any build. Deviates from the siblings'
+  `SIGN_ID ?= -`.
+- `doctor` checks the connection with an SFTP session only and runs no
+  remote command (version 1 used `ssh <alias> true`).
