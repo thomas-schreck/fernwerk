@@ -1,0 +1,119 @@
+# Decisions
+
+Findings of Phase 0 (2026-12-16, macOS 27.2.1, Swift 6.4.2 from the Command
+Line Tools) and the decisions taken from them. Spike sources:
+`spikes/s1s2/` (throwaway, one Makefile, plain `swiftc`).
+
+## D1: No Xcode project; SwiftPM and a Makefile
+
+The siblings build without Xcode (see `docs/conventions.md`), and Xcode is not
+installed on the build Mac. Fernwerk does the same: `Package.swift` for the
+libraries and executables, `make app` assembles `Fernwerk.app` with the
+extension in `Contents/PlugIns/FernwerkProvider.appex`.
+
+Verified in the spike: an app extension builds with
+`swiftc -application-extension … -Xlinker -e -Xlinker _NSExtensionMain`, its
+`Info.plist` carries `CFBundlePackageType XPC!` and the `NSExtension`
+dictionary, and it is accepted by pluginkit and fileproviderd when signed with
+the Developer ID. No provisioning profile is needed for the app group
+`BZ2FAUGS9B.de.schreck-thomas.fernwerk`. The plan's XcodeGen fallback is not
+used.
+
+## D2: Configuration is JSON
+
+The siblings' convention is JSON (`~/.config/hexwerk/settings.json`), so the
+plan's TOML shape becomes `$XDG_CONFIG_HOME/fernwerk/settings.json` or
+`~/.config/fernwerk/settings.json`, decoded with Foundation's `JSONDecoder`
+(no dependency). Unlike hexwerk, errors are reported (plan section 5).
+JSON has no comments: the example config contains one mount and no optional
+keys; the README documents them.
+
+```json
+{
+  "mounts": [
+    { "name": "data", "host": "myserver", "path": "/srv/data" }
+  ]
+}
+```
+
+## D3: Spike S1 passed (extension → LaunchAgent over XPC)
+
+The agent is registered with `SMAppService.agent(plistName:)`; its plist in
+`Contents/Library/LaunchAgents` uses `BundleProgram` and declares the Mach
+service `BZ2FAUGS9B.de.schreck-thomas.fernwerk.spike.xpc`. The sandboxed
+extension (entitlements: app sandbox and the app group only, no network)
+connected with `NSXPCConnection(machServiceName:)` during root enumeration
+and got the reply; launchd started the agent on demand (`ppid=1`). The
+`NSFileProviderServiceSource` fallback is not needed.
+
+## D4: Spike S2 passed (fernwerkd may manage domains)
+
+The agent executable (inside the app bundle, own signing identifier, same
+team) called `NSFileProviderManager.add`, `remove`,
+`getDomainsWithCompletionHandler` and `signalEnumerator(for:)` successfully.
+fernwerkd therefore owns the domains; the menu bar app is a thin client. No
+single-process collapse.
+
+Conditions found on the way, each with a consequence:
+
+- fileproviderd attributes a caller to the app of its **responsible
+  process**. The app executable started from a terminal is attributed to the
+  terminal and gets `NSFileProviderError -2001` ("can't find the provider for
+  the calling bundle"). Started through LaunchServices (`open`) it works.
+  → The `fernwerk` CLI never calls `NSFileProviderManager`; everything goes
+  through fernwerkd (as planned).
+- Before the app had been launched through LaunchServices once, the agent got
+  the same `-2001`; afterwards it worked. → The first-run flow (M5) launches
+  the app; M5's acceptance test checks a fresh account.
+- A new provider is **user-disabled** until the user turns it on in System
+  Settings → General → Login Items & Extensions → File Providers. Until then
+  the domain folder exists but every access fails with `EDEADLK` ("Resource
+  deadlock avoided") and fileproviderd logs `-2011 domainDisabled`.
+  → First run and `fernwerk doctor` check the domain's `userEnabled` and say
+  where to switch it on.
+
+## D5: Spike S3 passed (ssh from the LaunchAgent)
+
+Against a test host (OpenSSH, reached by IP from
+`~/.ssh/config`), from the agent:
+
+- `SSH_AUTH_SOCK` under launchd is the system agent socket
+  (`/var/run/com.apple.launchd.*/Listeners`), not the shell's. The key is
+  there because `~/.ssh/config` has `UseKeychain yes` and `AddKeysToAgent
+  yes`. INIT/VERSION completed in 0.5 s, protocol version 3.
+- Second session through the ControlMaster socket in
+  `~/Library/Caches/<dir>/cm/%C`: 0.1 s. The socket path is 77 bytes for
+  this user; ssh adds a 17-byte temporary suffix while creating it, so the
+  limit (104) leaves about 10 bytes for longer home paths. Keep the
+  directory name short (`~/Library/Caches/fernwerk/cm`).
+- Unknown host key (`UserKnownHostsFile=/dev/null`,
+  `StrictHostKeyChecking=yes`): exit 255 after 0.2 s, no prompt, stderr
+  "No ED25519 host key is known for … Host key verification failed."
+  This line is what status, menu and doctor show.
+- Server extensions: `posix-rename@openssh.com`, `statvfs@openssh.com`,
+  `fstatvfs@openssh.com`, `hardlink@openssh.com`, `fsync@openssh.com`,
+  `lsetstat@openssh.com`, `limits@openssh.com`, `expand-path@openssh.com`,
+  `copy-data`, `home-directory`, `users-groups-by-id@openssh.com`.
+
+**Not verified:** a Secure Enclave key with a Touch ID prompt. The owner's
+agent holds one Ed25519 key from the keychain, no Secure Enclave key. The
+`ssh_auth_sock` override and its doctor check stay in the plan; IdentityAgent
+is the documented fix.
+
+## D6: Fernwerk's `-o` options win over `~/.ssh/config`
+
+The plan says user options win where they conflict, except BatchMode. ssh
+takes the first value it sees and the command line comes first, so the
+options Fernwerk passes (`BatchMode`, `ControlMaster`, `ControlPath`,
+`ControlPersist`, `ServerAliveInterval`, `ServerAliveCountMax`) always win;
+everything else (user, port, key, ProxyJump, host key policy) comes from
+`~/.ssh/config`. This is wanted here: the owner's `ControlPath
+/tmp/ssh-cm-%i/%C` relies on a directory that `.zshrc` creates, which does
+not exist for a process started by launchd.
+
+## D7: Deployment target macOS 27
+
+The siblings use `.macOS("26.0")`; the plan says current release only, so
+`.macOS("27.0")` and `LSMinimumSystemVersion 27.0`. GitHub's `macos-27`
+runner availability is checked at M1 (CI); fallback is `macos-26` with tests
+that need macOS 27 skipped.
