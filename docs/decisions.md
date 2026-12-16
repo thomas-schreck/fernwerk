@@ -200,7 +200,7 @@ applies automatically (it only reduces access).
 Owner decision (2026-12-16): A2 to A6, A8, A10 to A12 of
 `docs/security-review.md` are corrections of the plan, as written there.
 
-## D16: Choices made while writing plan version 2 (for owner review)
+## D16: Choices made while writing plan version 2 (confirmed by the owner)
 
 - The SFTP worker is a child process per mount that calls `sandbox_init`
   (hexwerk #129 pattern), not an XPC service: XPC services run one instance
