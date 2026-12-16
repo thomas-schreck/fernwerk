@@ -130,3 +130,11 @@ mismatched format specifiers. Logs, code, comments, docs and the man page
 stay English; CLI help texts stay ASCII in English for generate-manual.
 Domain display names come from the config (`label`), so they are not
 translated.
+
+## D9: Direct commits on `main` until version 0.1
+
+Owner decision (2026-12-16). Until v0.1 Fernwerk is developed locally with
+commits straight on `main`, at least one per milestone; no GitHub repository,
+issues or pull requests yet. From v0.1 on, the siblings' GOVERNANCE process
+applies (issue first, one pull request per issue, squash merge by the
+maintainer, required CI checks).
