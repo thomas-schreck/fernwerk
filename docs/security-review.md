@@ -226,3 +226,60 @@ OpenSSH; extension without network; Mach service name under the app group
 (other sandboxed apps cannot look it up); hardened runtime without
 exceptions; `--` before the alias; argument array, no shell; mount-relative
 paths confined lexically in the daemon (the server-side part is F4).
+
+## Additions from the independent review
+
+An independent reviewer read only the original plan
+(`docs/security-review-independent.md`, same day). It confirmed F1-level
+concerns in different words (its C1, H1, H2, H3, H5, M3, L1 to L5, L8 match
+F2 to F8) and found these additional points:
+
+- **A1 (its H4, owner):** the ControlMaster socket with `ControlPersist`
+  lets any process of the user open new sessions to that host without
+  another Touch ID confirmation, and it outlives fernwerkd. With Secure
+  Enclave keys this lowers the bar Touch ID sets. Proposed: no
+  ControlMaster; one ssh process per mount, and the SFTP service schedules
+  metadata requests ahead of bulk data on that one channel (data requests
+  in flight are capped so a listing waits for at most one window).
+- **A2 (its H3):** the requirement must also demand the Developer ID
+  certificate (`certificate leaf[field.1.2.840.113635.100.6.1.13]`), so
+  Apple Development builds of the same team (debuggable, `get-task-allow`)
+  are refused.
+- **A3 (its H6):** the Developer ID certificate signs all three apps.
+  Secrets only in the tag-triggered release job behind a protected GitHub
+  environment with required approval; no secrets in any workflow that runs
+  on pull requests; actions pinned by SHA (already convention).
+- **A4 (its M1):** delete compares before it removes. A recursive delete
+  lists the folder on the server first and fails with
+  `NSFileProviderError(.directoryNotEmpty)`-style refusal if it contains
+  children the item database does not know (content the user never saw).
+  A non-recursive delete checks the item's version against the server.
+- **A5 (its M2):** temporary upload files are created with mode 0600; the
+  copied permission bits never include setuid, setgid or world-writable;
+  only temporary files owned by the user's own uid are hidden from
+  listings (others cannot hide files by naming them like Fernwerk's).
+- **A6 (its C1):** quarantine becomes an M3 **acceptance criterion**:
+  a materialized file carries `com.apple.quarantine`, and opening a
+  `.command` file or an `.app` from the mount shows the Gatekeeper dialog.
+  If macOS strips the attribute, stop and decide again. No local
+  executable bit, as in F6.
+- **A7 (its C1, owner):** directories with package extensions (`.app`,
+  `.bundle`, `.pkg`, `.mpkg`, `.prefPane`, `.kext`, `.plugin`, `.osax`)
+  are not enumerated.
+- **A8 (its M4):** of names that collide case-insensitively or after
+  Unicode normalization, the one with the bytewise smallest name is shown,
+  not the first the server sends; a warning lists the others.
+- **A9 (its M5, owner):** a config change that adds a mount or changes a
+  mount's host is not activated by the file watcher; it waits for
+  `fernwerk reload` or a confirmation in the menu. Other changes apply
+  automatically as planned.
+- **A10 (its L2):** doctor runs `ssh -G <alias>` and warns when no `Host`
+  block matched (a typo would otherwise fall through to DNS).
+- **A11 (its L6):** downloads verify with `FSTAT` on the open handle
+  (regular file, size, mtime) instead of a second path-based `LSTAT`.
+- **A12 (its L7):** README documents that remote files are cached locally
+  (FileVault recommended, Time Machine includes them unless excluded, how
+  removing a mount deletes the cache).
+- Plan text: "symlinks are never traversed" is wrong over SFTP v3; the
+  server follows intermediate symlinks. SECURITY.md states the property
+  as it is (F4).
