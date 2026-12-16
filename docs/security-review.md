@@ -231,8 +231,8 @@ paths confined lexically in the daemon (the server-side part is F4).
 
 An independent reviewer read only the original plan
 (`docs/security-review-independent.md`, same day). It confirmed F1-level
-concerns in different words (its C1, H1, H2, H3, H5, M3, L1 to L5, L8 match
-F2 to F8) and found these additional points:
+(the parser in the unsandboxed daemon). Its C1, H1, H2, H3, H5, M3, L1 to L5
+and L8 match F2 to F8. It found these additional points:
 
 - **A1 (its H4, owner):** the ControlMaster socket with `ControlPersist`
   lets any process of the user open new sessions to that host without
