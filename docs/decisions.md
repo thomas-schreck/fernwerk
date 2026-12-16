@@ -147,3 +147,22 @@ Owner decision (2026-12-16). The integration tests connect to
 They are not server administration: no journal lines, no host notes. The
 limits of plan section 11 stay: only the test host, only inside
 `<path>/fernwerk-test-<uuid>/`, and only that directory is deleted.
+
+## D11: Security review accepted
+
+Owner decision (2026-12-16). All findings F1 to F8 of
+`docs/security-review.md` are accepted and change the plan:
+
+- F1: SFTP is spoken by a sandboxed XPC service `FernwerkSFTP`, one
+  instance per mount; fernwerkd only spawns ssh, passes the pipe file
+  descriptors and enforces policy. SFTPKit stays a pure library; the
+  service is a new target.
+- F2: pinned ssh options, no `ssh_path` key, alias allowlist.
+- F3: symlinks whose target escapes the mount root are not enumerated
+  (option a), logged once per folder; others get a relative target.
+- F4: `CREAT|EXCL` temporary files, no in-place `TRUNC` fallback, LSTAT
+  checks, client-side recursive delete that never follows symlinks.
+- F5 to F8: as written there.
+
+An independent review of the original plan follows; its results are
+recorded here when they arrive.
