@@ -117,3 +117,16 @@ The siblings use `.macOS("26.0")`; the plan says current release only, so
 `.macOS("27.0")` and `LSMinimumSystemVersion 27.0`. GitHub's `macos-27`
 runner availability is checked at M1 (CI); fallback is `macos-26` with tests
 that need macOS 27 skipped.
+
+## D8: German translation as in the siblings
+
+Owner decision (2026-12-16). Menu bar app, CLI messages and user-facing
+errors get a German translation, built like hexwerk's `L10n` (issue #40
+there): English source literals in `L("…")`, German tables compiled into
+FernwerkCore (no String Catalogs, which need Xcode), language from
+`FERNWERK_LANG`, then `LC_ALL`/`LC_MESSAGES`/`LANG`, then the macOS language
+list. `LocalizationTests` fails on missing or unused translations and on
+mismatched format specifiers. Logs, code, comments, docs and the man page
+stay English; CLI help texts stay ASCII in English for generate-manual.
+Domain display names come from the config (`label`), so they are not
+translated.
