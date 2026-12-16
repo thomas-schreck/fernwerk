@@ -230,7 +230,7 @@ paths confined lexically in the daemon (the server-side part is F4).
 ## Additions from the independent review
 
 An independent reviewer read only the original plan
-(`docs/security-review-independent.md`, same day). It confirmed F1-level
+(`docs/security-review-independent.md`, same day). It did not raise F1
 (the parser in the unsandboxed daemon). Its C1, H1, H2, H3, H5, M3, L1 to L5
 and L8 match F2 to F8. It found these additional points:
 
