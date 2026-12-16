@@ -212,7 +212,7 @@ Owner decision (2026-12-16): A2 to A6, A8, A10 to A12 of
 - Colliding names: none is shown (independent review M4), stricter than
   A8.
 - Final mode of new files and of files replacing another user's file: 0644
-  (temporary file 0600 during upload).
+  (temporary file 0600 during upload). Confirmed by the owner (2026-12-16).
 - No ad-hoc builds: every bundle build is signed with the Developer ID, so
   no weaker requirement exists in any build. Deviates from the siblings'
   `SIGN_ID ?= -`.
