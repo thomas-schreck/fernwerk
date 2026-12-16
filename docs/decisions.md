@@ -178,3 +178,24 @@ data requests in flight are capped per transfer so a listing waits for at
 most one window. This replaces plan 6.3 (control session plus two transfer
 sessions) and the ControlPath parts of 6.1; the throughput target of M6
 still applies (the `sftp` CLI also uses one channel).
+
+## D13: Package directories are not shown
+
+Owner decision (2026-12-16), security review A7. Directories whose name
+ends in `.app`, `.bundle`, `.pkg`, `.mpkg`, `.prefPane`, `.kext`, `.plugin`
+or `.osax` (case-insensitive) are not enumerated, logged once per folder,
+listed in the README's limitations. Independent of the quarantine check of
+M3 (A6), which still applies to all files.
+
+## D14: New hosts need an explicit reload
+
+Owner decision (2026-12-16), security review A9. The file watcher applies
+config changes automatically, except a new mount or a changed `host` of an
+existing mount: those wait for `fernwerk reload` or "Reload config" in the
+menu, and status shows "pending: reload to activate". Removing a mount still
+applies automatically (it only reduces access).
+
+## D15: All other review findings are accepted
+
+Owner decision (2026-12-16): A2 to A6, A8, A10 to A12 of
+`docs/security-review.md` are corrections of the plan, as written there.
