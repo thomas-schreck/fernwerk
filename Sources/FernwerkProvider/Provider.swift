@@ -153,6 +153,10 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
         manager.signalEnumerator(for: Item.identifier(folderID)) { _ in }
     }
 
+    func signalWorkingSet() {
+        NSFileProviderManager(for: domain)?.signalEnumerator(for: .workingSet) { _ in }
+    }
+
     /// The last working-set anchor the system enumerated changes from: it
     /// has applied everything up to there.
     func confirmedAnchor() -> Int64 {
@@ -168,21 +172,27 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
         Anchor.encode((try? db.currentAnchor()) ?? 0, generation: db.generation)
     }
 
-    func replayChanges(_ observer: NSFileProviderChangeObserver, from anchor: NSFileProviderSyncAnchor, parent: String?) {
+    /// Returns true if changes were handed over and no further page follows.
+    @discardableResult
+    func replayChanges(_ observer: NSFileProviderChangeObserver, from anchor: NSFileProviderSyncAnchor, parent: String?)
+        -> Bool
+    {
         guard let value = Anchor.decode(anchor, generation: db.generation) else {
             observer.finishEnumeratingWithError(NSFileProviderError(.syncAnchorExpired))
-            return
+            return false
         }
         do {
             let c = try db.changes(after: value, parent: parent)
             if !c.deleted.isEmpty { observer.didDeleteItems(withIdentifiers: c.deleted.map(Item.identifier)) }
             if !c.updated.isEmpty { observer.didUpdate(c.updated.filter { $0.id != ItemDatabase.rootID || parent == nil }.map(item)) }
             observer.finishEnumeratingChanges(upTo: Anchor.encode(c.anchor, generation: db.generation), moreComing: c.moreComing)
+            return c.anchor > value && !c.moreComing
         } catch ItemDatabase.Failure.anchorExpired {
             observer.finishEnumeratingWithError(NSFileProviderError(.syncAnchorExpired))
         } catch {
             observer.finishEnumeratingWithError(fileProviderError(error))
         }
+        return false
     }
 
     // MARK: Manual refresh (plan 9.6)
@@ -409,7 +419,7 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
             return Progress()
         }
         guard !found.path.isEmpty else {
-            done.call(NSFileProviderError(.deletionRejected))
+            done.call(rejectedDeletion(id))
             return Progress()
         }
         // Only what the system was shown may be deleted (plan 9.7, D19):
@@ -420,13 +430,19 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
         // the item is reported again with a new version, so a retried old
         // request is refused as well.
         let confirmed = confirmedAnchor()
+        var versionMatched = false
         let plan = try? db.deletionPlan(id: id, confirmed: confirmed) { r in
             let current = Item(r, readOnly: false, rootName: "").itemVersion
-            return version.contentVersion == current.contentVersion && version.metadataVersion == current.metadataVersion
+            versionMatched =
+                version.contentVersion == current.contentVersion && version.metadataVersion == current.metadataVersion
+            return versionMatched
         }
         guard let (row, below) = plan else {
+            log.notice(
+                "delete refused: version \(versionMatched ? "current" : "old", privacy: .public), confirmed \(confirmed, privacy: .public), latest \((try? self.db.currentAnchor()) ?? -1, privacy: .public)"
+            )
             try? db.touch(id: id)
-            done.call(NSFileProviderError(.deletionRejected))
+            done.call(rejectedDeletion(id))
             signal(found.parentID)
             return Progress()
         }
@@ -456,8 +472,10 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
                 if row.kind == .directory { try? await relist(folderID: row.id, force: true) }
                 try? await relist(folderID: row.parentID, force: true)
                 try? db.touch(id: row.id)
-                done.call(NSFileProviderError(.deletionRejected))
+                done.call(rejectedDeletion(row.id))
                 signal(row.parentID)
+            } catch let e as RemoteError where [.readOnly, .permissionDenied, .deletionRejected].contains(e.code) {
+                done.call(rejectedDeletion(row.id))
             } catch {
                 done.call(fileProviderError(error))
             }
@@ -466,6 +484,14 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
     }
 
     // MARK: Helpers
+
+    /// A refusal carries the item's current state: only with it does the
+    /// system put the item back on disk; a bare `deletionRejected` made it
+    /// retry the delete with backoff and left the folder missing (D23).
+    private func rejectedDeletion(_ id: String) -> Error {
+        guard let row = try? db.row(id: id) else { return NSFileProviderError(.deletionRejected) }
+        return NSError.fileProviderErrorForRejectedDeletion(of: item(row))
+    }
 
     private func stat(_ path: String) async throws -> RemoteEntry {
         try await client.call(RemoteEntry.self) { s, r in

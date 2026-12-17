@@ -320,10 +320,8 @@ Owner decision (2026-12-16): A2 to A6, A8, A10 to A12 of
   same size is not noticed, and a swap between check and REMOVE stays
   possible (SFTP v3 has no `openat`). With `mayAlreadyExist` the server's
   file wins over unsynced local changes (only after a lost database).
-- Open: a refused deletion is retried by the system with backoff instead
-  of the folder coming back locally. The server is never touched (each
-  retry is refused), but the folder stays missing locally until then;
-  how to make the system put it back is not solved yet.
+- A refused deletion was retried by the system with backoff instead of
+  the folder coming back locally; solved in D23.
 - A request that could not be handed to a worker that had died unnoticed
   is repeated once on a new connection (it never reached the server);
   nothing else is repeated. Found by the ASan run, which made the race
@@ -388,3 +386,30 @@ Owner decision (2026-12-16): A2 to A6, A8, A10 to A12 of
   a notarytool keychain profile; the key file is not in the repository.
 - The protected CI release job (plan 13) follows once the GitHub
   repository exists (owner decision: no repository before v0.1).
+
+## D23 — Refused deletes put the item back (2026-12-17)
+
+- Cause: `deleteItem` answered a bare `NSFileProviderError(.deletionRejected)`.
+  The header (NSFileProviderReplicatedExtension.h, deleteItem) says the
+  system re-creates the item "based on the latest metadata available from
+  the extension"; it takes that from
+  `NSError.fileProviderErrorForRejectedDeletion(of:)`. Without it the
+  system logged "doesn't indicate colliding item" and retried the delete
+  with backoff. Every refusal (local version check, server refusal, mount
+  root, read-only or permission refusal by the server) now carries the
+  item's current state.
+- Second cause, found in the live test: after the folder came back, a new
+  delete of it was refused again although the Finder now showed
+  everything. The system confirms a working-set anchor only by
+  enumerating changes from it (D19), so the restored subtree stayed
+  "unconfirmed" until the next signal, and each refusal touched it again.
+  After a round that hands over changes, the working set is now signalled
+  once more after 1 s; that round confirms the anchor, finds nothing new
+  and does not signal again.
+- A local refusal logs whether the base version was current and the
+  confirmed and latest anchors (numbers only, no names).
+- Live test (test folder only): folder with a seen and an unseen file on
+  the server, deleted locally. Local refusal (old version) and server
+  refusal (unknown child) both: server unchanged, folder back locally
+  within seconds with both files; a second delete after the Finder showed
+  both files went through.

@@ -101,7 +101,18 @@ final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator, @unchecked
     func enumerateChanges(for observer: NSFileProviderChangeObserver, from anchor: NSFileProviderSyncAnchor) {
         provider.confirm(anchor)
         provider.checkManualRefresh()
-        provider.replayChanges(observer, from: anchor, parent: nil)
+        // The system confirms an anchor only by enumerating from it, and
+        // deletes need the subtree confirmed (D19). After handing over
+        // changes, ask once more, so that a folder just put back after a
+        // refused delete can be deleted again (D23). The second round finds
+        // nothing new and stops.
+        if provider.replayChanges(observer, from: anchor, parent: nil) {
+            let provider = provider
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                provider.signalWorkingSet()
+            }
+        }
     }
 
     func currentSyncAnchor(completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void) {
