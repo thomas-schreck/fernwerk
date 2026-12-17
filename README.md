@@ -2,6 +2,9 @@
 
 # Fernwerk
 
+[![CI](https://github.com/thomas-schreck/fernwerk/actions/workflows/ci.yml/badge.svg)](https://github.com/thomas-schreck/fernwerk/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/thomas-schreck/fernwerk/badge)](https://scorecard.dev/viewer/?uri=github.com/thomas-schreck/fernwerk)
+
 Fernwerk shows remote directories in the macOS Finder sidebar, reached over
 SFTP. It is a File Provider extension, a background daemon and one
 sandboxed SFTP worker per mount. There is no FUSE, no kernel extension and
@@ -22,6 +25,11 @@ and the limits.
   changed host key (`StrictHostKeyChecking=yes`).
 
 ## Install
+
+Download `Fernwerk-<version>.dmg` from the
+[latest release](https://github.com/thomas-schreck/fernwerk/releases/latest).
+To check that it was built by this repository's release workflow:
+`gh attestation verify Fernwerk-<version>.dmg -R thomas-schreck/fernwerk`.
 
 1. Open the DMG and drag Fernwerk to Applications.
 2. Start Fernwerk once from Applications. This registers the background
@@ -157,8 +165,10 @@ make install-app SIGN_ID="…"
 Every bundle build is signed with a Developer ID: the File Provider and the
 app group need the Team ID, and there is no ad-hoc mode. The design is in
 [docs/plan.md](docs/plan.md), decisions in
-[docs/decisions.md](docs/decisions.md).
+[docs/decisions.md](docs/decisions.md). How to contribute:
+[CONTRIBUTING.md](CONTRIBUTING.md) and [GOVERNANCE.md](GOVERNANCE.md).
 
 ## License
 
-See [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Third-party licenses:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

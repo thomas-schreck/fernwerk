@@ -7,6 +7,9 @@ COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null)$(shell test -z "$$(gi
 # Only release builds update (UPDATES=1 with a rising BUILD number): any
 # other build, build number 1, would be replaced by the first release.
 UPDATES ?= 0
+# The appcast with updates; CI writes it in a step of its own, the only one
+# that gets the Sparkle key (APPCAST=0 there).
+APPCAST ?= $(UPDATES)
 # Sparkle (updates) from the resolved package; `make app` embeds it.
 SPARKLE := .build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework
 SPARKLE_B = $(APP)/Contents/Frameworks/Sparkle.framework/Versions/B
@@ -27,7 +30,7 @@ NOTARY_PROFILE ?=
 export NOTARY_PROFILE
 NOTARIZE := $(if $(or $(NOTARY_PROFILE),$(NOTARY_KEY_PATH)),scripts/notarize.sh)
 
-.PHONY: test test-asan build coverage format lint clean app install-app check-sign check-dist dist icon
+.PHONY: test test-asan build coverage format lint clean app install-app check-sign check-dist dist sbom icon
 
 test:
 	swift test
@@ -39,8 +42,10 @@ test-asan:
 build:
 	swift build -c release
 
+# Line coverage per module (scripts/coverage.sh, also in the CI summary).
 coverage:
 	swift test --enable-code-coverage
+	scripts/coverage.sh
 
 # swift-format from the toolchain; config in .swift-format (siblings' copy).
 SWIFT_FORMAT ?= swift format
@@ -121,8 +126,8 @@ install-app: app
 	-launchctl kickstart -k gui/$$(id -u)/de.schreck-thomas.fernwerk.daemon
 
 # Release artifacts (plan 13): the app notarized and stapled before packing,
-# then ZIP and DMG (signed, notarized, stapled) and SHA256SUMS. CI with the
-# protected release environment follows once the GitHub repository exists.
+# then ZIP and DMG (signed, notarized, stapled) and SHA256SUMS. Releases are
+# built by .github/workflows/release.yml in the protected release environment.
 # Checked before anything is built. A release with updates is exactly its
 # tag: nothing uncommitted, HEAD at v$(VERSION). Without UPDATES=1 the result
 # is a trial build that never updates; do not publish it (audit D6).
@@ -149,8 +154,13 @@ dist: check-dist app
 	@cat dist/SHA256SUMS
 	# Sparkle appcast for the release (attached as appcast.xml; SUFeedURL
 	# reads releases/latest/download/appcast.xml).
-	$(if $(filter 1,$(UPDATES)),scripts/appcast.sh "$(VERSION)" "$(BUILD)" dist/Fernwerk-$(VERSION).zip \
+	$(if $(filter 1,$(APPCAST)),scripts/appcast.sh "$(VERSION)" "$(BUILD)" dist/Fernwerk-$(VERSION).zip \
 		"https://github.com/thomas-schreck/fernwerk/releases/download/v$(VERSION)/Fernwerk-$(VERSION).zip" dist/appcast.xml)
+
+# SPDX SBOM of a release (dist/Fernwerk-$(VERSION).spdx.json).
+sbom:
+	mkdir -p dist
+	scripts/sbom.py "$(VERSION)" -o dist/Fernwerk-$(VERSION).spdx.json
 
 # App icon from Resources/icon/logo.swift (as in hexwerk); the result is
 # committed, so `make app` does not need it.

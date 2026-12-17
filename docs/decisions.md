@@ -668,3 +668,27 @@ The owner went through the open items of D26 one by one.
   cleanup events count each path once. Left: a listing applied between
   the server delete of a child and its database removal can make the
   following folder delete refused once (safe, the folder comes back).
+
+## D28 — Public repository and release process (2026-12-17)
+
+- **History rewritten before the first push** (owner decision D27): host
+  names, addresses, paths and the login name of the owner's servers were
+  replaced in every commit by placeholders (`example-host`, `192.0.2.10`,
+  `/home/user`, `alice`), the commit messages too. The final tree did not
+  change; all commits were signed again.
+- **Set up like hexwerk and lesewerk:** MIT license, SECURITY.md with
+  private vulnerability reporting, GOVERNANCE.md (issue first, pull request,
+  review, squash merge), CONTRIBUTING.md, Code of Conduct, issue and pull
+  request templates, CODEOWNERS, Dependabot. `main` requires a pull request
+  and the checks `build-test` and `address-sanitizer`, also for admins;
+  only the maintainer may create `v*` tags.
+- **CI on `xcode-27` runners** (macOS 27, Apple silicon), the only GitHub
+  image with the macOS 27 SDK. CI builds no app bundle, as bundles are
+  signed only with the Developer ID (plan 13); it builds the extension with
+  `make provider` and the release executables.
+- **Releases in the protected `release` environment:** the signing
+  secrets live only there, only `v*` tags may use it and the maintainer
+  approves each run. The Sparkle key reaches only the appcast step
+  (`APPCAST=0` for `make dist`). Releases carry an SPDX SBOM, build
+  provenance (also as `.intoto.jsonl`) and an SBOM attestation.
+- No Homebrew cask yet; it can follow the siblings' tap later.

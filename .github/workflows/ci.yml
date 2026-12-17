@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    # macOS 27 with Xcode 27 (Apple silicon): Fernwerk needs the macOS 27 SDK.
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcode-select -p
+          swift --version
+
+      - name: Build
+        run: swift build
+
+      - name: Test
+        run: swift test
+
+      # Version of local builds from git tags (scripts/version.sh).
+      - name: Version script
+        run: scripts/version-test.sh
+
+      # Release build of every executable, and the File Provider extension,
+      # which SwiftPM cannot build (make provider, D1). Bundles are signed
+      # only with the Developer ID (plan 13), so CI builds no app bundle; the
+      # release workflow checks the signed one.
+      - name: Release build and extension
+        run: |
+          swift build -c release
+          make provider VERSION=0.0.0-ci
+          test -x dist/Fernwerk.app/Contents/PlugIns/FernwerkProvider.appex/Contents/MacOS/FernwerkProvider
+
+      # The release SBOM generator, checked on every change.
+      - name: SBOM
+        run: make sbom VERSION=0.0.0-ci

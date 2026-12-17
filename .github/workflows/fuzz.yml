@@ -1,0 +1,53 @@
+name: Fuzz
+
+# Long run of the decoders' fuzz tests (Tests/SFTPKitTests/CodecTests.swift
+# FuzzTests, Tests/FernwerkCoreTests/WorkerProtocolTests.swift fuzz). The
+# normal CI runs them briefly. FERNWERK_FUZZ_SEED reproduces the SFTP run.
+
+on:
+  schedule:
+    - cron: "23 1 * * *"      # nightly, 01:23 UTC
+  workflow_dispatch:
+    inputs:
+      scale:
+        description: "Debug job: multiplier of the default iteration count (ASan job: always 100)"
+        default: "500"
+      seed:
+        description: "Seed (empty: the run id)"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: debug
+            flags: ""
+            scale: 500
+          - name: address-sanitizer
+            flags: "--sanitize=address"
+            scale: 100
+    name: fuzz (${{ matrix.name }})
+    env:
+      FERNWERK_FUZZ_SEED: ${{ inputs.seed || github.run_id }}
+      FERNWERK_FUZZ_SCALE: ${{ matrix.name == 'debug' && inputs.scale || matrix.scale }}
+      ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: swift build --build-tests ${{ matrix.flags }}
+
+      - name: Fuzz
+        timeout-minutes: 100
+        run: |
+          echo "*** fernwerk fuzz: FERNWERK_FUZZ_SEED=$FERNWERK_FUZZ_SEED FERNWERK_FUZZ_SCALE=$FERNWERK_FUZZ_SCALE"
+          swift test --skip-build ${{ matrix.flags }} --filter 'FuzzTests|WorkerProtocolTests/fuzz'

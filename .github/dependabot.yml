@@ -1,0 +1,19 @@
+# Weekly update PRs; each one goes through CI like any other change. Swift
+# packages are pinned in Package.resolved.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: ["type: build", "area: repo"]
+    # One PR for all actions: the github/codeql-action steps must share a
+    # version, or CodeQL aborts.
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: swift
+    directory: /
+    schedule:
+      interval: weekly
+    labels: ["type: build", "area: repo"]

@@ -1,0 +1,178 @@
+name: Release
+
+# Push a tag vX.Y.Z (or vX.Y.Z-beta.1 for a pre-release) to build and publish.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    # macOS 27 with Xcode 27 (Apple silicon): Fernwerk needs the macOS 27 SDK.
+    runs-on: xcode-27
+    # The signing secrets live in this environment, which only release tags
+    # may use and the maintainer approves (Settings → Environments).
+    environment: release
+    env:
+      # Developer ID signing and notarization (App Store Connect API key).
+      SIGN_ID: "Developer ID Application: Thomas Schreck (BZ2FAUGS9B)"
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+    permissions:
+      contents: write        # create the release
+      id-token: write        # build provenance
+      attestations: write
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          swift --version
+
+      - name: Test
+        run: |
+          swift build
+          swift test
+
+      # The Developer ID certificate in a keychain of its own, and the
+      # notary key as a file; both are removed in the last step.
+      - name: Signing keychain
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+        run: |
+          for v in DEVELOPER_ID_P12 DEVELOPER_ID_P12_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER_ID; do
+            [ -n "${!v}" ] || { echo "$v missing" >&2; exit 1; }
+          done
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          kcpw=$(openssl rand -base64 24)
+          security create-keychain -p "$kcpw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kcpw" "$kc"
+          printf '%s' "$DEVELOPER_ID_P12" | base64 --decode > "$RUNNER_TEMP/devid.p12"
+          security import "$RUNNER_TEMP/devid.p12" -k "$kc" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/devid.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kcpw" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$kc" | grep -F "$SIGN_ID"
+          printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+
+      # Signed with the Developer ID and notarized; updates on. make dist
+      # refuses build number 1 with updates (Makefile check-dist), hence +1;
+      # the appcast is written in its own step, the only one with the key.
+      - name: Build artifacts
+        run: |
+          echo "BUILD=$(( ${{ github.run_number }} + 1 ))" >> "$GITHUB_ENV"
+          make dist VERSION="${GITHUB_REF_NAME#v}" BUILD="$(( ${{ github.run_number }} + 1 ))" UPDATES=1 APPCAST=0 SIGN_ID="$SIGN_ID"
+
+      # The released app: Developer ID, notarized, no exception in the
+      # Hardened Runtime, updates on.
+      - name: Check the signed app
+        run: |
+          app=dist/Fernwerk.app
+          codesign --verify --strict --deep "$app"
+          codesign -dv "$app" 2>&1 | grep -q 'TeamIdentifier=BZ2FAUGS9B'
+          ! codesign -d --entitlements - "$app" | grep -q disable-library-validation
+          xcrun stapler validate "$app"
+          spctl --assess --type execute "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print FernwerkUpdates' "$app/Contents/Info.plist")" = true
+          # Every executable hardened, signed by the same team.
+          for f in "$app/Contents/MacOS/"* "$app/Contents/Helpers/fernwerk" \
+                   "$app/Contents/PlugIns/FernwerkProvider.appex"; do
+            codesign --verify --strict "$f"
+            codesign -dv "$f" 2>&1 | grep -q 'flags=.*runtime'
+            codesign -dv "$f" 2>&1 | grep -q 'TeamIdentifier=BZ2FAUGS9B'
+          done
+          # The extension and the worker are sandboxed.
+          codesign -d --entitlements - "$app/Contents/PlugIns/FernwerkProvider.appex" | grep -q com.apple.security.app-sandbox
+
+      # Sparkle appcast for this release (releases/latest/download/appcast.xml).
+      - name: Appcast
+        env:
+          # EdDSA key that signs the update and the appcast; the app carries
+          # its public half (SUPublicEDKey). Only this step gets the secret,
+          # not the actions in the other steps of this job.
+          SPARKLE_ED_KEY: ${{ secrets.SPARKLE_ED_KEY }}
+        run: |
+          [ -n "$SPARKLE_ED_KEY" ] || { echo "SPARKLE_ED_KEY missing" >&2; exit 1; }
+          v="${GITHUB_REF_NAME#v}"
+          scripts/appcast.sh "$v" "$BUILD" "dist/Fernwerk-$v.zip" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/Fernwerk-$v.zip" dist/appcast.xml
+
+      # SPDX SBOM; creation time = tag commit.
+      - name: SBOM
+        id: sbom
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) make sbom VERSION="$v"
+          echo "path=dist/Fernwerk-$v.spdx.json" >> "$GITHUB_OUTPUT"
+          cd dist && shasum -a 256 "Fernwerk-$v.spdx.json" >> SHA256SUMS && cat SHA256SUMS
+
+      - name: Build provenance
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/Fernwerk-*.dmg
+            dist/Fernwerk-*.zip
+            dist/Fernwerk-*.spdx.json
+
+      # The same provenance as a release asset: Scorecard and verifiers
+      # without GitHub's attestation API look for it there.
+      - name: Provenance asset
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: cp "$BUNDLE" "dist/Fernwerk-${GITHUB_REF_NAME#v}.intoto.jsonl"
+
+      - name: SBOM attestation
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: |
+            dist/Fernwerk-*.dmg
+            dist/Fernwerk-*.zip
+          sbom-path: ${{ steps.sbom.outputs.path }}
+
+      - name: Release notes
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          min=$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' dist/Fernwerk.app/Contents/Info.plist)
+          cat > notes.md <<NOTES
+          ## Downloads
+          - **Fernwerk-$v.dmg** / **Fernwerk-$v.zip**: the app (Apple silicon, macOS $min or later); see README.md for setup
+          - **Fernwerk-$v.spdx.json**: SBOM (SPDX 2.3), attested for each download: \`gh attestation verify Fernwerk-$v.dmg -R thomas-schreck/fernwerk --predicate-type https://spdx.dev/Document/v2.3\`
+          - **SHA256SUMS**: checksums (\`shasum -a 256 -c SHA256SUMS\`)
+
+          Verify that a download was built by this repository's release workflow:
+          \`gh attestation verify Fernwerk-$v.dmg -R thomas-schreck/fernwerk\`
+          or with the attached bundle **Fernwerk-$v.intoto.jsonl**: \`gh attestation verify Fernwerk-$v.dmg -R thomas-schreck/fernwerk --bundle Fernwerk-$v.intoto.jsonl\`
+
+          The app and the DMG are signed with the Developer ID of Thomas Schreck (BZ2FAUGS9B) and notarized by Apple.
+
+          Third-party licenses are in \`THIRD_PARTY_NOTICES.md\` (in the app under Contents/Resources). Security model and limits: SECURITY.md.
+          NOTES
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""
+          [[ "$GITHUB_REF_NAME" == *-* ]] && pre="--prerelease"
+          v="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" $pre --verify-tag \
+            --title "Fernwerk $v" --notes-file notes.md --generate-notes \
+            "dist/Fernwerk-$v.dmg" "dist/Fernwerk-$v.zip" "dist/Fernwerk-$v.spdx.json" "dist/Fernwerk-$v.intoto.jsonl" dist/SHA256SUMS \
+            dist/appcast.xml
+
+      - name: Remove signing keychain
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/notary.p8"

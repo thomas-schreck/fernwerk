@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work as expected.
+labels: ["type: bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems go to a private report, not here (see SECURITY.md).
+        Please replace host names, user names, paths and addresses in logs
+        with placeholders; never paste keys or `known_hosts` lines.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Mount …
+        2. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Fernwerk version or commit
+      description: Fernwerk → About Fernwerk, or `fernwerk status`
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+  - type: input
+    id: server
+    attributes:
+      label: SFTP server (e.g. OpenSSH 9.x on Linux)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output of `fernwerk doctor`, or a log excerpt
+      render: text

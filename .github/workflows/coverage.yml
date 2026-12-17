@@ -1,0 +1,49 @@
+name: Coverage
+
+# Line coverage per module in the job summary. Informational only: not a
+# required check, no thresholds.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test with coverage
+        run: swift test --enable-code-coverage
+
+      - name: Coverage summary
+        run: |
+          {
+            echo "## Line coverage"
+            echo
+            scripts/coverage.sh
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # swift-format check (`make lint`); run `make format` before committing.
+  lint:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: swift-format lint
+        run: |
+          swift format --version
+          make lint
