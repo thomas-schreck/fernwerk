@@ -63,5 +63,10 @@ extension L10n {
         "removed: %@": "entfernt: %@",
         "root %@, %ld entries": "Wurzel %@, %ld Einträge",
         "ssh -G failed for this alias.": "ssh -G ist für diesen Alias fehlgeschlagen.",
+        "ProxyJump and ProxyCommand are not supported.": "ProxyJump und ProxyCommand werden nicht unterstützt.",
+        "ssh -G names no user and host for this alias.": "ssh -G nennt für diesen Alias keinen Nutzer und Host.",
+        "The ssh target of this alias changed. Run fernwerk reload to accept it.":
+            "Das ssh-Ziel dieses Alias hat sich geändert. Mit fernwerk reload übernehmen.",
+        "The ssh target changed since activation.": "Das ssh-Ziel hat sich seit der Aktivierung geändert.",
     ]
 }

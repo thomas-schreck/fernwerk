@@ -95,6 +95,7 @@ var sessionEnvironment = MountSession.Environment(
             environment: environment)
     },
     stateDirectory: support)
+sessionEnvironment.sshConfig = MountRegistry.runSSHG
 let registry = MountRegistry(
     settingsFile: FernwerkPaths.settingsFile(), stateDirectory: support, sessionEnvironment: sessionEnvironment,
     domains: FileProviderDomains())

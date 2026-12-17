@@ -15,11 +15,19 @@ public protocol DomainManaging: Sendable {
     func isPaused(_ name: String) async -> Bool
 }
 
-/// Config and activation (plan 5, D14). A mount is active when its name and
-/// host were activated by an explicit reload; a new mount or a changed host
-/// waits for `fernwerk reload`. Other changes and removals apply at once. A
+/// Config and activation (plan 5, D14). A mount is active when its name, its
+/// host alias and the alias's target (`user@hostname:port` from `ssh -G`)
+/// were activated by an explicit reload; a new mount, a changed host or a
+/// changed target waits for `fernwerk reload` (audit B3). Other changes and removals apply at once. A
 /// config error keeps the last good config.
 public actor MountRegistry {
+    /// What an explicit reload approved for a mount.
+    struct Activation: Codable, Equatable, Sendable {
+        var alias: String
+        /// nil only in state written before targets were bound.
+        var target: String?
+    }
+
     public struct Entry: Sendable {
         public var mount: Mount
         public var effective: SSHEffectiveConfig?
@@ -37,7 +45,7 @@ public actor MountRegistry {
 
     public private(set) var entries: [String: Entry] = [:]
     public private(set) var configError: String?
-    private var activated: [String: String] = [:]
+    private var activated: [String: Activation] = [:]
     private var sessions: [String: MountSession] = [:]
     private var order: [String] = []
 
@@ -89,6 +97,10 @@ public actor MountRegistry {
                 let userConfig = (try? String(contentsOf: Self.sshUserConfig, encoding: .utf8)) ?? ""
                 if !AliasCheck.isDefined(alias: m.host, sshG: output, userConfig: userConfig) {
                     e.aliasError = L("The host alias is not defined in ~/.ssh/config.")
+                } else if e.effective?.usesProxy == true {
+                    e.aliasError = L("ProxyJump and ProxyCommand are not supported.")
+                } else if e.effective?.target == nil {
+                    e.aliasError = L("ssh -G names no user and host for this alias.")
                 }
             } else {
                 e.aliasError = L("ssh -G failed for this alias.")
@@ -103,10 +115,19 @@ public actor MountRegistry {
             activated[name] = nil
             removed.append(name)
         }
+        // State from before targets were bound: adopt the current target once.
+        for (name, e) in newEntries where e.aliasError == nil {
+            if let a = activated[name], a.alias == e.mount.host, a.target == nil {
+                activated[name]?.target = e.effective?.target
+            }
+        }
         if activateAll {
-            for (name, e) in newEntries where e.aliasError == nil && activated[name] != e.mount.host {
-                activated[name] = e.mount.host
-                activatedNow.append(name)
+            for (name, e) in newEntries where e.aliasError == nil {
+                let approved = Activation(alias: e.mount.host, target: e.effective?.target)
+                if activated[name] != approved {
+                    activated[name] = approved
+                    activatedNow.append(name)
+                }
             }
         }
         // An alias that no longer passes the check stays configured but
@@ -146,8 +167,16 @@ public actor MountRegistry {
     }
 
     public func isActive(_ name: String) -> Bool {
-        guard let e = entries[name], e.aliasError == nil else { return false }
-        return activated[name] == e.mount.host
+        guard let e = entries[name], e.aliasError == nil, let a = activated[name] else { return false }
+        return a.alias == e.mount.host && a.target != nil && a.target == e.effective?.target
+    }
+
+    /// The alias still names the activated host, but it now leads elsewhere.
+    func targetChanged(_ name: String) -> Bool {
+        guard let e = entries[name], e.aliasError == nil, let a = activated[name], a.alias == e.mount.host else {
+            return false
+        }
+        return a.target != e.effective?.target
     }
 
     /// The session of an active mount, created on first use.
@@ -155,7 +184,7 @@ public actor MountRegistry {
         guard let e = entries[name] else { throw RemoteError(.unknownMount) }
         guard isActive(name) else { throw RemoteError(.pendingReload) }
         if let s = sessions[name] { return s }
-        let s = MountSession(mount: e.mount, environment: sessionEnvironment)
+        let s = MountSession(mount: e.mount, environment: sessionEnvironment, expectedTarget: activated[name]?.target)
         sessions[name] = s
         return s
     }
@@ -171,6 +200,7 @@ public actor MountRegistry {
             let active = isActive(name)
             var state = "idle"
             var lastError = e.aliasError
+            if targetChanged(name) { lastError = L("The ssh target of this alias changed. Run fernwerk reload to accept it.") }
             var ssh: String?
             if let s = sessions[name] {
                 state = await s.state.rawValue
@@ -242,12 +272,18 @@ public actor MountRegistry {
 
     private static func activatedFile(_ dir: URL) -> URL { dir.appendingPathComponent("activated.json") }
 
-    static func loadActivated(_ dir: URL) -> [String: String] {
-        guard let data = try? Data(contentsOf: activatedFile(dir)), data.count < 64 * 1024,
-            let map = try? JSONDecoder().decode([String: String].self, from: data)
-        else { return [:] }
+    static func loadActivated(_ dir: URL) -> [String: Activation] {
+        guard let data = try? Data(contentsOf: activatedFile(dir)), data.count < 64 * 1024 else { return [:] }
+        var map: [String: Activation]
+        if let current = try? JSONDecoder().decode([String: Activation].self, from: data) {
+            map = current
+        } else if let old = try? JSONDecoder().decode([String: String].self, from: data) {
+            map = old.mapValues { Activation(alias: $0, target: nil) }
+        } else {
+            return [:]
+        }
         // Names become file names and aliases ssh arguments (audit B5).
-        return map.filter { ConfigParser.isValidName($0.key) && SSHCommand.isValidAlias($0.value) }
+        return map.filter { ConfigParser.isValidName($0.key) && SSHCommand.isValidAlias($0.value.alias) }
     }
 
     private func saveActivated() {

@@ -16,6 +16,9 @@ public actor MountSession {
         public var backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(5)]
         /// Where the names of temporary upload files are recorded.
         public var stateDirectory: URL
+        /// `ssh -G` for an alias, run before each connection to check the
+        /// activated target (audit B3); nil skips the check (tests).
+        public var sshConfig: (@Sendable (String) -> String?)?
 
         public init(worker: String, transport: @escaping @Sendable (Mount) -> TransportCommand, stateDirectory: URL) {
             self.worker = worker
@@ -40,9 +43,16 @@ public actor MountSession {
     private var temporary: [String: UInt32?] = [:]
     private var onStateChange: (@Sendable (String, State) -> Void)?
 
-    public init(mount: Mount, environment: Environment, onStateChange: (@Sendable (String, State) -> Void)? = nil) {
+    /// The `user@hostname:port` the mount was activated for.
+    let expectedTarget: String?
+
+    public init(
+        mount: Mount, environment: Environment, expectedTarget: String? = nil,
+        onStateChange: (@Sendable (String, State) -> Void)? = nil
+    ) {
         self.mount = mount
         self.environment = environment
+        self.expectedTarget = expectedTarget
         self.onStateChange = onStateChange
         temporary = Self.loadTemporary(environment.stateDirectory, mount.name)
     }
@@ -329,6 +339,24 @@ public actor MountSession {
 
     private func connectWithBackoff() async throws -> WorkerConnection {
         setState(.connecting)
+        // The ssh config may have changed since the last reload: connect only
+        // where the activation said, and without a proxy (audit B3, B10).
+        if let probe = environment.sshConfig, let expectedTarget {
+            guard let output = probe(mount.host) else {
+                let e = RemoteError(.serverUnreachable, L("ssh -G failed for this alias."))
+                lastError = e
+                setState(.failed)
+                throw e
+            }
+            let effective = SSHEffectiveConfig(sshGOutput: output)
+            if effective.target != expectedTarget || effective.usesProxy {
+                let e = RemoteError(.pendingReload, L("The ssh target changed since activation."))
+                lastError = e
+                setState(.failed)
+                log.error("\(self.mount.name, privacy: .public): ssh target changed, not connecting")
+                throw e
+            }
+        }
         var attempt = 0
         while true {
             do {

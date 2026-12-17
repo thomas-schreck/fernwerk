@@ -26,6 +26,9 @@ public enum SSHCommand {
         ("ServerAliveInterval", "15"),
         ("ServerAliveCountMax", "3"),
         ("ConnectTimeout", "20"),
+        // Hides the server's pre-login banner, which would otherwise show up
+        // in status and doctor as if the local ssh had said it (audit B9).
+        ("LogLevel", "ERROR"),
     ]
 
     /// `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`: no `@`, `:`, `%`, `/`, whitespace
@@ -60,6 +63,7 @@ public struct SSHEffectiveConfig: Equatable, Sendable {
     public var hostname: String?
     public var port: String?
     public var proxyJump: String?
+    public var proxyCommand: String?
     public var identityAgent: String?
 
     public init(sshGOutput: String) {
@@ -71,10 +75,24 @@ public struct SSHEffectiveConfig: Equatable, Sendable {
             case "hostname": hostname = parts[1]
             case "port": port = parts[1]
             case "proxyjump": proxyJump = parts[1]
+            case "proxycommand": proxyCommand = parts[1]
             case "identityagent": identityAgent = parts[1]
             default: break
             }
         }
+    }
+
+    /// A jump host or proxy command runs a second ssh or another program
+    /// that does not get the pinned options (audit B10): not supported.
+    public var usesProxy: Bool {
+        [proxyJump, proxyCommand].contains { $0 != nil && $0?.lowercased() != "none" }
+    }
+
+    /// Where the alias leads, as activation binds it (audit B3); nil if
+    /// `ssh -G` did not name a user and a host.
+    public var target: String? {
+        guard let user, let hostname else { return nil }
+        return "\(user)@\(hostname):\(port ?? "22")"
     }
 
     /// `user@hostname:port`, display-safe.
