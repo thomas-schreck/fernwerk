@@ -20,6 +20,9 @@ jobs:
       SIGN_ID: "Developer ID Application: Thomas Schreck (BZ2FAUGS9B)"
       NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
       NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+      # Deploy key with write access to thomas-schreck/homebrew-tap; without
+      # it the tap update is skipped.
+      TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
     permissions:
       contents: write        # create the release
       id-token: write        # build provenance
@@ -170,6 +173,24 @@ jobs:
             --title "Fernwerk $v" --notes-file notes.md --generate-notes \
             "dist/Fernwerk-$v.dmg" "dist/Fernwerk-$v.zip" "dist/Fernwerk-$v.spdx.json" "dist/Fernwerk-$v.intoto.jsonl" dist/SHA256SUMS \
             dist/appcast.xml
+
+      # Pre-releases stay out of the tap.
+      - name: Update Homebrew tap
+        if: env.TAP_DEPLOY_KEY != '' && !contains(github.ref_name, '-')
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          key="$RUNNER_TEMP/tap_key"
+          printf '%s\n' "$TAP_DEPLOY_KEY" > "$key"
+          chmod 600 "$key"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes"
+          git clone --depth 1 git@github.com:thomas-schreck/homebrew-tap.git "$RUNNER_TEMP/tap"
+          cd "$RUNNER_TEMP/tap"
+          ./update.sh fernwerk "$v" "$(shasum -a 256 "$GITHUB_WORKSPACE/dist/Fernwerk-$v.zip" | cut -d' ' -f1)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "fernwerk $v"
+          git push
+          rm -f "$key"
 
       - name: Remove signing keychain
         if: always()

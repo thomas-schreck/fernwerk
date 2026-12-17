@@ -691,4 +691,4 @@ The owner went through the open items of D26 one by one.
   approves each run. The Sparkle key reaches only the appcast step
   (`APPCAST=0` for `make dist`). Releases carry an SPDX SBOM, build
   provenance (also as `.intoto.jsonl`) and an SBOM attestation.
-- No Homebrew cask yet; it can follow the siblings' tap later.
+- Homebrew cask `thomas-schreck/tap/fernwerk` (added after 0.1.0); the release workflow updates it with a deploy key of its own, like lesewerk. OpenSSF Best Practices: passing (project 18320).

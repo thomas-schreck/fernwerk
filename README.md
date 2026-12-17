@@ -4,6 +4,7 @@
 
 [![CI](https://github.com/thomas-schreck/fernwerk/actions/workflows/ci.yml/badge.svg)](https://github.com/thomas-schreck/fernwerk/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/thomas-schreck/fernwerk/badge)](https://scorecard.dev/viewer/?uri=github.com/thomas-schreck/fernwerk)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18320/badge)](https://www.bestpractices.dev/projects/18320)
 
 Fernwerk shows remote directories in the macOS Finder sidebar, reached over
 SFTP. It is a File Provider extension, a background daemon and one
@@ -30,6 +31,7 @@ Download `Fernwerk-<version>.dmg` from the
 [latest release](https://github.com/thomas-schreck/fernwerk/releases/latest).
 To check that it was built by this repository's release workflow:
 `gh attestation verify Fernwerk-<version>.dmg -R thomas-schreck/fernwerk`.
+With Homebrew: `brew install --cask thomas-schreck/tap/fernwerk`.
 
 1. Open the DMG and drag Fernwerk to Applications.
 2. Start Fernwerk once from Applications. This registers the background
