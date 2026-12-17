@@ -88,15 +88,25 @@ public final class ItemDatabase: @unchecked Sendable {
         try exec("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         // Schema changes migrate in place: identifiers must survive, or the
         // system sees every item twice under the same name.
-        let columns = try query("PRAGMA table_info(items)", [], { $0.text(1) ?? "" })
-        if !columns.contains("tree") { try exec("ALTER TABLE items ADD COLUMN tree INTEGER NOT NULL DEFAULT 0") }
-        if !columns.contains("seen") {
-            // Starts equal to `tree`, so no version changes by the migration.
-            try exec("ALTER TABLE items ADD COLUMN seen INTEGER NOT NULL DEFAULT 0")
-            try exec("UPDATE items SET seen = tree")
-        }
-        if !columns.contains("changed_at") {
-            try exec("ALTER TABLE items ADD COLUMN changed_at INTEGER NOT NULL DEFAULT 0")
+        // In one transaction: a second process opening the database at the
+        // same time sees the migration whole or not at all, and a crash in
+        // the middle leaves no `seen` at 0 (review of 1e53af8).
+        try exec("BEGIN IMMEDIATE")
+        do {
+            let columns = try query("PRAGMA table_info(items)", [], { $0.text(1) ?? "" })
+            if !columns.contains("tree") { try exec("ALTER TABLE items ADD COLUMN tree INTEGER NOT NULL DEFAULT 0") }
+            if !columns.contains("seen") {
+                // Starts equal to `tree`, so no version changes by the migration.
+                try exec("ALTER TABLE items ADD COLUMN seen INTEGER NOT NULL DEFAULT 0")
+                try exec("UPDATE items SET seen = tree")
+            }
+            if !columns.contains("changed_at") {
+                try exec("ALTER TABLE items ADD COLUMN changed_at INTEGER NOT NULL DEFAULT 0")
+            }
+            try exec("COMMIT")
+        } catch {
+            try? exec("ROLLBACK")
+            throw error
         }
         try exec("PRAGMA user_version = \(Self.schemaVersion)")
         if let g = try query("SELECT value FROM meta WHERE key = 'generation'", [], { $0.text(0) }).first {

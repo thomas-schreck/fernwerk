@@ -40,6 +40,7 @@ public final class WorkerConnection: @unchecked Sendable {
         var progress: (done: UInt64, total: UInt64)?
         var lastForwarded: ContinuousClock.Instant?
         var temporaryEvents = 0
+        var removedPaths: Set<String> = []
     }
 
     let socket: FrameSocket
@@ -274,7 +275,7 @@ public final class WorkerConnection: @unchecked Sendable {
                     guard p.temporaryEvents <= 64 else { throw ProtocolViolation("too many temporary file events") }
                 case (.cleanTemporary(let paths), .temporaryRemoved(let path)):
                     // Only the files asked for, each once at most (review of D27).
-                    guard paths[path] != nil, p.temporaryEvents <= paths.count else {
+                    guard paths[path] != nil, p.removedPaths.insert(path).inserted else {
                         throw ProtocolViolation("unexpected temporary file removed")
                     }
                 default: break

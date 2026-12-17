@@ -278,6 +278,24 @@ func sha256(_ path: String) throws -> String {
         #expect(try s.read("tree/new-from-colleague") == "2")
     }
 
+    /// A folder below that vanishes while the tree is read is a change,
+    /// not a success: nothing is deleted (review of 1e53af8).
+    @Test func recursiveDeleteRefusesWhenSomethingVanishes() async throws {
+        let s = try await LocalServer.start()
+        defer { Task { await s.stop() } }
+        let fm = FileManager.default
+        try fm.createDirectory(atPath: s.path("tree/sub"), withIntermediateDirectories: true)
+        try s.write("tree/a", "1")
+        let sub = s.path("tree/sub")
+        await #expect(throws: SFTPError.refused("changed during delete")) {
+            try await s.client.removeTree(s.path("tree")) { rel, _ in
+                if rel == "sub" { try? FileManager.default.removeItem(atPath: sub) }
+                return true
+            }
+        }
+        #expect(try s.read("tree/a") == "1")
+    }
+
     @Test func recursiveDeleteLimit() async throws {
         var c = ClientConfiguration()
         c.maxRecursiveDeleteEntries = 3

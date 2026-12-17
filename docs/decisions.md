@@ -660,3 +660,11 @@ The owner went through the open items of D26 one by one.
   blocking and only as a regular file), C8, C9, C10, C12, the upload into
   a renamed folder, and old temporary files (C14). The `changed_at`
   migration stays as it is: no version was shipped before it.
+- **Second review (of the `seen` counter):** no way found to delete
+  unseen contents; every path that raises `tree` raises `seen`, except
+  the system's own accepted deletes. Fixed from it: a recursive delete
+  that finds something below vanishing meanwhile is refused instead of
+  reported as success; the schema migration runs in one transaction;
+  cleanup events count each path once. Left: a listing applied between
+  the server delete of a child and its database removal can make the
+  following folder delete refused once (safe, the folder comes back).

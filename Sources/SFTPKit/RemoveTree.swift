@@ -26,36 +26,47 @@ extension SFTPClient {
         var directories = [Directory(path: path, relative: "")]
         var count = 0
         var next = 0
-        while next < directories.count {
-            let dir = directories[next]
-            for entry in try await listDirectory(dir.path) {
-                // "/" stands for a name too long to keep (Operations): a
-                // refusal, so the folder is put back, like any other name it
-                // cannot delete safely.
-                if entry.name == [0x2F] { throw SFTPError.refused("name too long") }
-                guard let name = entry.nameString, Self.isPlainName(name) else {
-                    throw SFTPError.protocolViolation("unsafe name in listing")
+        // Something below vanishing meanwhile is a change, not success: the
+        // caller would take the folder as deleted while it is still there
+        // (review of 1e53af8). Refused, so it is listed again and put back.
+        do {
+            while next < directories.count {
+                let dir = directories[next]
+                for entry in try await listDirectory(dir.path) {
+                    // "/" stands for a name too long to keep (Operations): a
+                    // refusal, so the folder is put back, like any other name it
+                    // cannot delete safely.
+                    if entry.name == [0x2F] { throw SFTPError.refused("name too long") }
+                    guard let name = entry.nameString, Self.isPlainName(name) else {
+                        throw SFTPError.protocolViolation("unsafe name in listing")
+                    }
+                    count += 1
+                    guard count <= configuration.maxRecursiveDeleteEntries else {
+                        throw SFTPError.refused("more than \(configuration.maxRecursiveDeleteEntries) entries")
+                    }
+                    let child = PathJoin.child(dir.path, name)
+                    let relative = dir.relative.isEmpty ? name : dir.relative + "/" + name
+                    var attributes = entry.attributes
+                    if attributes.type == .unknown { attributes = try await lstat(child) }
+                    guard approve(relative, attributes) else { throw SFTPError.refused("unknown or changed entry") }
+                    if attributes.type == .directory {
+                        directories.append(Directory(path: child, relative: relative))
+                    } else {
+                        directories[next].leaves.append(child)
+                    }
                 }
-                count += 1
-                guard count <= configuration.maxRecursiveDeleteEntries else {
-                    throw SFTPError.refused("more than \(configuration.maxRecursiveDeleteEntries) entries")
-                }
-                let child = PathJoin.child(dir.path, name)
-                let relative = dir.relative.isEmpty ? name : dir.relative + "/" + name
-                var attributes = entry.attributes
-                if attributes.type == .unknown { attributes = try await lstat(child) }
-                guard approve(relative, attributes) else { throw SFTPError.refused("unknown or changed entry") }
-                if attributes.type == .directory {
-                    directories.append(Directory(path: child, relative: relative))
-                } else {
-                    directories[next].leaves.append(child)
-                }
+                next += 1
             }
-            next += 1
+        } catch SFTPError.noSuchFile {
+            throw SFTPError.refused("changed during delete")
         }
 
         for dir in directories {
-            guard try await lstat(dir.path).type == .directory else { throw SFTPError.refused("directory changed") }
+            let type: FileType
+            do { type = try await lstat(dir.path).type } catch SFTPError.noSuchFile {
+                throw SFTPError.refused("changed during delete")
+            }
+            guard type == .directory else { throw SFTPError.refused("directory changed") }
             for leaf in dir.leaves {
                 do { try await remove(leaf) } catch SFTPError.noSuchFile {}
             }
