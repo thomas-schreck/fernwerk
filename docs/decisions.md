@@ -376,3 +376,15 @@ Owner decision (2026-12-16): A2 to A6, A8, A10 to A12 of
   is unchanged); on this link it made little difference.
 - Quick Look itself was not driven by hand; the acceptance used a reader
   that reads only the tail, which is what Quick Look does for a large log.
+
+## D22 — M7 notes (2026-12-17)
+
+- `make dist NOTARY_PROFILE=…` builds the signed app, notarizes and
+  staples it, packs ZIP and DMG, signs, notarizes and staples the DMG,
+  checks both with `spctl` and writes `SHA256SUMS`. First run: app and
+  DMG accepted ("Notarized Developer ID") on this Mac. The check on a
+  clean Mac (M7 acceptance) is still open.
+- Notarization uses an App Store Connect team API key (role Developer) in
+  a notarytool keychain profile; the key file is not in the repository.
+- The protected CI release job (plan 13) follows once the GitHub
+  repository exists (owner decision: no repository before v0.1).
