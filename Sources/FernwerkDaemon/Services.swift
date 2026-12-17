@@ -183,7 +183,10 @@ final class FilesService: NSObject, FilesXPC, @unchecked Sendable {
 
     func mounts(reply: @escaping @Sendable (Data?, Data?) -> Void) {
         let registry = daemon.registry
-        Task { reply(XPCCoding.encode(await registry.activeMounts().map(\.name)), nil) }
+        Task {
+            let info = await registry.activeMounts().map { MountInfo(name: $0.name, readOnly: $0.readOnly) }
+            reply(XPCCoding.encode(info), nil)
+        }
     }
 
     func download(_ request: Data, to handle: FileHandle, reply: @escaping @Sendable (Data?, Data?) -> Void) {

@@ -29,7 +29,7 @@ let package = Package(
         // (plan 4.2), so it depends on nothing but Foundation.
         .target(name: "SFTPKit"),
         // Config, the name/path/symlink/display policies, ssh arguments, L10n.
-        .target(name: "FernwerkCore"),
+        .target(name: "FernwerkCore", linkerSettings: [.linkedLibrary("sqlite3")]),
         // The worker: sandbox and control channel. The only place where
         // SFTPKit runs.
         .target(name: "FernwerkWorker", dependencies: ["SFTPKit", "FernwerkCore"]),

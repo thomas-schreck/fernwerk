@@ -262,3 +262,76 @@ Owner decision (2026-12-16): A2 to A6, A8, A10 to A12 of
 - Test host setup: the Fernwerk config did not exist, so it was created
   with one mount `test` → `<test host>:<test path>/fernwerk-test-<uuid>`
   (the only allowed directory), created for this purpose.
+
+## D19 — M3 notes (2026-12-17)
+
+- **V1 failed, accepted by the owner:** macOS 27.2 strips
+  `com.apple.quarantine` from materialized files. Tested both ways: the
+  attribute set on the fetched file (through the quarantine service; a
+  sandboxed `setxattr` gets EPERM) and in the item's `extendedAttributes`.
+  The code for it is removed. Remaining protection: no local exec bit,
+  hidden packages, name and symlink policies (plan 9.3, 9.4).
+- **Deleting requires the system's view to be current.** Found in the live
+  V4 test: a refused recursive delete is retried later by the system; if
+  the extension had re-listed the folder in between, the retry passed the
+  known-children check and deleted a file the user never saw. Now every
+  folder has a `tree` counter, raised whenever anything below it changes,
+  and it is part of the folder's metadata version. `deleteItem` deletes
+  only if `baseVersion` equals the current version; otherwise it answers
+  `deletionRejected`, reports the subtree again and signals.
+- **Creating never replaces.** Found in the live test: after
+  `reimportItems` the system called `createItem` with `mayAlreadyExist`
+  and no contents for dataless files; the extension uploaded empty files
+  over the server's (test data only). Now: mkdir or exclusive upload only;
+  with `mayAlreadyExist` an existing item of the same type is taken from
+  the server (and its contents fetched); a non-empty file without contents
+  is refused; `modifyItem` uploads nothing without a contents file.
+- **Stable identifiers.** Schema changes migrate in place (`ALTER TABLE`);
+  a new database (first use or a lost one) calls `reimportItems`, and the
+  working set enumerates every known item. Dropping the database once gave
+  every item a new identifier and the Finder showed each name twice.
+- Manual refresh: the daemon writes a new generation to
+  `Refresh/<mount>` in the app group and signals the working set; the
+  extension keeps the last generation it handled in its database, because
+  it may be started by that very signal.
+- Replacing the app bundle unregisters the extension ("extension not
+  found"); `make install-app` registers it again with `pluginkit -a`.
+- In this shell `log` is a function; use `/usr/bin/log`.
+- Independent review of the extension (data safety), fixed:
+  version check and collecting the descendants happen in one locked step
+  (`deletionPlan`); nothing in the subtree may be newer than the last
+  working-set anchor the system enumerated changes from (it can be shown a
+  folder version before the new children arrive); a refusal gives the
+  folder a new version, so a retried old request fails again; a listing is
+  applied only if the folder's tree counter is unchanged since it was
+  requested (else a create or rename would be undone); folder enumerators
+  report no changes, all changes go through the working set (a move would
+  otherwise look like a deletion); without contents only an explicitly
+  empty file is created; names are compared by bytes (NFC/NFD); a download
+  does not write a row at a path renamed meanwhile; cancel maps to
+  `userCancelled`; registry errors are logged private.
+- Server dependency: a plain `SSH_FXP_RENAME` must not replace an existing
+  target. OpenSSH keeps to that (link()); some other servers do a POSIX
+  rename. Both the exclusive upload and rename without overwrite check the
+  target with LSTAT right before, which narrows but cannot close the
+  window on such servers.
+- Residual risks kept (review): `removeTree` accepts an entry by type, size
+  and mtime in seconds, so a file replaced within the same second with the
+  same size is not noticed, and a swap between check and REMOVE stays
+  possible (SFTP v3 has no `openat`). With `mayAlreadyExist` the server's
+  file wins over unsynced local changes (only after a lost database).
+- Open: a refused deletion is retried by the system with backoff instead
+  of the folder coming back locally. The server is never touched (each
+  retry is refused), but the folder stays missing locally until then;
+  how to make the system put it back is not solved yet.
+- A request that could not be handed to a worker that had died unnoticed
+  is repeated once on a new connection (it never reached the server);
+  nothing else is repeated. Found by the ASan run, which made the race
+  visible; it already existed in M2.
+- M3 acceptance: domain mounted in the Finder; 5 GiB copied out in 252 s
+  with progress and matching SHA-256; a file created on the server
+  appeared 1 s after reopening its folder; escaping symlink, package
+  directory and a bidi name hidden (daemon: 3 entries hidden); V1 see
+  above; V2 (no dataless directory loop, enumeration works) and V6
+  (refresh on open) passed. Cancel in the Finder is still to be checked by
+  hand.

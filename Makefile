@@ -84,7 +84,10 @@ install-app: app
 	mkdir -p $(INSTALL_DIR)
 	rm -rf $(INSTALL_DIR)/Fernwerk.app
 	ditto $(APP) $(INSTALL_DIR)/Fernwerk.app
+	# Replacing the bundle unregisters the extension; register it again.
+	pluginkit -a $(INSTALL_DIR)/Fernwerk.app/Contents/PlugIns/FernwerkProvider.appex
 	open $(INSTALL_DIR)/Fernwerk.app
+	-launchctl kickstart -k gui/$$(id -u)/de.schreck-thomas.fernwerk.daemon
 
 clean:
 	swift package clean

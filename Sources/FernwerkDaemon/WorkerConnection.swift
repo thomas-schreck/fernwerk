@@ -127,13 +127,20 @@ public final class WorkerConnection: @unchecked Sendable {
                 }
                 if let failed { return continuation.resume(throwing: failed) }
                 do { try socket.send(frame, descriptor: descriptor) } catch {
+                    // This request never left: the caller may connect again
+                    // and repeat it. The others were sent and fail in end().
+                    let mine = lock.withLock { pending.removeValue(forKey: id) }
                     end(WorkerFailure(.connectionLost, "worker unreachable"))
+                    if let mine { mine.continuation.resume(throwing: NotSent()) }
                 }
             }
         } onCancel: {
             try? self.socket.send(WorkerRequest.cancel(target: id).encode(id: 0))
         }
     }
+
+    /// The request could not be handed to the worker (it had already gone).
+    public struct NotSent: Error {}
 
     /// Ends the session: both processes are killed, pending requests fail.
     public func terminate(_ reason: WorkerFailure = WorkerFailure(.connectionLost, "closed")) {

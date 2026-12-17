@@ -175,6 +175,10 @@ public final class Worker: @unchecked Sendable {
                 }
                 try await client.posixRename(from, to: to)
             } else {
+                // SSH_FXP_RENAME must not replace an existing target; OpenSSH
+                // keeps to that, some servers do not. Checked right before as
+                // well, which narrows the window on those (D19).
+                if (try? await client.lstat(to)) != nil { throw WorkerFailure(.exists, "target exists") }
                 do { try await client.rename(from, to: to) } catch SFTPError.failure(let m) {
                     // OpenSSH answers a plain "Failure" when the target exists.
                     if (try? await client.lstat(to)) != nil { throw WorkerFailure(.exists, m) }

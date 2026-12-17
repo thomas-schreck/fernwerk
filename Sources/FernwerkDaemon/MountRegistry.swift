@@ -60,7 +60,7 @@ public actor MountRegistry {
             configError = nil
         } catch let e as ConfigError {
             configError = e.description
-            log.error("config: \(e.description, privacy: .public)")
+            log.error("config: \(e.description, privacy: .private)")
             return ReloadResult(activated: [], removed: [], error: e.description)
         } catch {
             // No config file: nothing configured, nothing removed.
@@ -122,14 +122,14 @@ public actor MountRegistry {
         }
         for name in removed {
             do { try await domains.remove(name) } catch {
-                log.error("removing domain \(name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                log.error("removing domain \(name, privacy: .public): \(error.localizedDescription, privacy: .private)")
             }
             Self.removeState(stateDirectory, name)
         }
         for name in order where isActive(name) {
             guard let e = newEntries[name] else { continue }
             do { try await domains.add(e.mount) } catch {
-                log.error("adding domain \(name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                log.error("adding domain \(name, privacy: .public): \(error.localizedDescription, privacy: .private)")
             }
         }
         log.info("config loaded: \(newEntries.count) mounts, \(self.activated.count) active")

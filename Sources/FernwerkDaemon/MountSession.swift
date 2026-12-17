@@ -254,17 +254,25 @@ public actor MountSession {
         descriptor: Int32? = nil, interim: @escaping @Sendable (WorkerReply) -> Void = { _ in },
         _ make: (String) -> WorkerRequest
     ) async throws(RemoteError) -> WorkerReply {
-        let c = try await connected()
-        guard let root else { throw RemoteError(.serverUnreachable) }
-        lastUse = .now
-        let reply: WorkerReply
-        do {
-            reply = try await c.call(make(root), descriptor: descriptor, interim: interim)
-        } catch let f as WorkerFailure {
-            throw RemoteError.from(f)
-        } catch {
-            throw RemoteError(.cancelled)
+        var reply: WorkerReply?
+        // A worker that died unnoticed: the request never reached it, so it
+        // is repeated once on a new connection. Nothing else is repeated.
+        for attempt in 1 ... 2 {
+            let c = try await connected()
+            guard let root else { throw RemoteError(.serverUnreachable) }
+            lastUse = .now
+            do {
+                reply = try await c.call(make(root), descriptor: descriptor, interim: interim)
+                break
+            } catch is WorkerConnection.NotSent {
+                if attempt == 2 { throw RemoteError(.serverUnreachable, "worker unreachable") }
+            } catch let f as WorkerFailure {
+                throw RemoteError.from(f)
+            } catch {
+                throw RemoteError(.cancelled)
+            }
         }
+        guard let reply else { throw RemoteError(.serverUnreachable) }
         lastUse = .now
         if case .failure(let f) = reply { throw RemoteError.from(f) }
         return reply

@@ -202,6 +202,9 @@ extension SFTPClient {
                 try await close(handle)
                 // 6. Onto the target.
                 if target == nil {
+                    // Plain RENAME refuses an existing target on OpenSSH; a
+                    // second check narrows the window on servers that do not.
+                    if (try? await lstat(path)) != nil { throw SFTPError.refused("target exists") }
                     try await rename(temporary, to: path)
                 } else if server.supports(ServerInfo.posixRename) {
                     try await posixRename(temporary, to: path)

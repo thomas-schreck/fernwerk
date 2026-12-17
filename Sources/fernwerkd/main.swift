@@ -14,18 +14,41 @@ struct FileProviderDomains: DomainManaging {
         try await NSFileProviderManager.add(domain(mount))
     }
 
-    func remove(_ name: String) async throws {
-        let domains = try await NSFileProviderManager.domains()
-        guard let d = domains.first(where: { $0.identifier.rawValue == name }) else { return }
-        // Keeps local changes that were not uploaded (plan 5).
-        _ = try await NSFileProviderManager.remove(d, mode: .preserveDirtyUserData)
+    static var group: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: XPCNames.appGroup)?
+            .appendingPathComponent("Library/Application Support", isDirectory: true)
     }
 
+    func remove(_ name: String) async throws {
+        let domains = try await NSFileProviderManager.domains()
+        if let d = domains.first(where: { $0.identifier.rawValue == name }) {
+            // Keeps local changes that were not uploaded (plan 5).
+            if let preserved = try await NSFileProviderManager.remove(d, mode: .preserveDirtyUserData) {
+                log.notice("domain \(name, privacy: .public) removed; unsynced files kept in \(preserved.path, privacy: .private)")
+            }
+        }
+        if let group = Self.group {
+            for suffix in ["", "-wal", "-shm"] {
+                try? FileManager.default.removeItem(at: group.appendingPathComponent("Items/\(name).sqlite\(suffix)"))
+            }
+            try? FileManager.default.removeItem(at: group.appendingPathComponent("Refresh/\(name)"))
+        }
+    }
+
+    /// Manual refresh (plan 9.6): a new generation in the app group, then
+    /// the working set is signalled; the extension re-lists what it has seen.
     func signal(_ name: String) async {
+        if let group = Self.group {
+            let dir = group.appendingPathComponent("Refresh", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? Data(UUID().uuidString.utf8).write(to: dir.appendingPathComponent(name), options: .atomic)
+        }
         guard let d = try? await NSFileProviderManager.domains().first(where: { $0.identifier.rawValue == name }),
             let m = NSFileProviderManager(for: d)
         else { return }
-        try? await m.signalEnumerator(for: .workingSet)
+        do { try await m.signalEnumerator(for: .workingSet) } catch {
+            log.error("signal \(name, privacy: .public) failed: \((error as NSError).code, privacy: .public)")
+        }
     }
 
     func isEnabled(_ name: String) async -> Bool? {

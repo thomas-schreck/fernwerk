@@ -63,6 +63,16 @@ public enum XPCNames {
 
 // MARK: Requests
 
+/// What the extension learns about its mount.
+public struct MountInfo: Codable, Sendable, Equatable {
+    public var name: String
+    public var readOnly: Bool
+    public init(name: String, readOnly: Bool) {
+        self.name = name
+        self.readOnly = readOnly
+    }
+}
+
 public struct PathRequest: Codable, Sendable {
     public var mount: String
     public var path: String

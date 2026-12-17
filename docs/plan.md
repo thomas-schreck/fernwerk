@@ -528,6 +528,10 @@ materialized file has the attribute, and opening a `.command` file from the
 mount shows the Gatekeeper dialog. If macOS strips the attribute, stop and
 ask the owner.
 
+**Outcome (D19):** macOS 27.2 strips the attribute in both ways; the owner
+accepted this. Files carry no quarantine; the remaining protection is no
+local exec bit, hidden packages and the name and symlink policies.
+
 ### 9.6 Enumeration and refresh
 
 - `enumerateItems` for a folder: list through the daemon, upsert, set
