@@ -46,7 +46,7 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
             }
         }
         Task { await self.loadMountInfo() }
-        Task.detached(priority: .background) { [domain] in Self.removeOldTemporaryFiles(domain) }
+        Task.detached(priority: .background) { [self] in Self.removeOldTemporaryFiles(self.domain) }
     }
 
     func invalidate() {}
@@ -202,7 +202,7 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
         NSFileProviderManager(for: domain)?.signalEnumerator(for: .workingSet) { _ in }
     }
 
-    /// A create, rename or upload of the system's own gives the folders
+    /// A create, rename, upload or delete of the system's own gives the folders
     /// above it new versions. Until the system takes them from the working
     /// set, its base versions are old and a delete of such a folder is
     /// refused; without a signal that lasted until its next poll, about 30
@@ -595,10 +595,15 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
         // request is refused as well.
         let confirmed = confirmedAnchor()
         var versionMatched = false
+        // The tree counter is left out of this comparison: `rm -rf` deletes
+        // the children first, each raising the folder's counter, and then
+        // the folder with the version it had before. That every change in
+        // the subtree reached the system is what `confirmed` checks (D27).
         let plan = try? db.deletionPlan(id: id, confirmed: confirmed) { r in
             let current = Item(r, readOnly: false, rootName: "").itemVersion
             versionMatched =
-                version.contentVersion == current.contentVersion && version.metadataVersion == current.metadataVersion
+                version.contentVersion == current.contentVersion
+                && Item.withoutTree(version.metadataVersion) == Item.withoutTree(current.metadataVersion)
             return versionMatched
         }
         guard let (row, below) = plan else {
@@ -635,9 +640,11 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
                 _ = try await client.call(Int.self) { s, r in s.remove(XPCCoding.encode(request) ?? Data(), reply: r) }
                 try db.remove(id: row.id)
                 done.call(nil)
+                signalWorkingSetSoon()
             } catch let e as RemoteError where e.code == .noSuchItem {
                 try? db.remove(id: row.id)
                 done.call(nil)
+                signalWorkingSetSoon()
             } catch let e as RemoteError where [.refused, .permissionDenied, .deletionRejected].contains(e.code) {
                 // Also when the server refused part of a folder: what was
                 // deleted before that is gone and must not stay listed.

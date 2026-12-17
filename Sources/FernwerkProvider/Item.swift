@@ -56,6 +56,16 @@ final class Item: NSObject, NSFileProviderItem {
 
     /// Content: mtime and size. Metadata adds mode, name and parent, and for
     /// a folder the subtree counter (deleteItem relies on it, plan 9.7).
+    /// A folder's metadata version without its trailing `-t<tree>`. A file's
+    /// ends in its parent's UUID, which has no `t`.
+    static func withoutTree(_ metadata: Data) -> Data {
+        let bytes = [UInt8](metadata)
+        guard let dash = bytes.lastIndex(of: 0x2D), dash + 2 < bytes.count, bytes[dash + 1] == 0x74,
+            bytes[(dash + 2)...].allSatisfy({ (0x30 ... 0x39).contains($0) })
+        else { return metadata }
+        return Data(bytes[..<dash])
+    }
+
     var itemVersion: NSFileProviderItemVersion {
         let content = "\(row.mtime)-\(row.size)"
         var meta = "\(content)-\(row.mode)-\(row.name)-\(row.parentID)"

@@ -618,8 +618,15 @@ The owner went through the open items of D26 one by one.
   base version of a folder was old, because its own creates gave the
   folder a new version that it only took from the working set at its next
   poll. The daemon already compares the server with the known state before
-  any delete. The fix is a coalesced working-set signal after every create
-  and modify of the system's own; all checks stay.
+  any delete. The fix is a coalesced working-set signal after every create,
+  modify and delete of the system's own. The live test found a second
+  cause: `rm -rf` deletes the children first, each raising the folder's
+  tree counter, and then the folder with its earlier version. The tree
+  counter is therefore left out of the version comparison for deletes;
+  that every change in the subtree reached the system is what the
+  `confirmed` check already ensures, and the daemon's server check stays.
+  Live test on a home server: folders created and deleted one second
+  later, five times in a row, then the test folder itself; no refusal.
 - **D7, done for the tree.** Lab host names, addresses, the user name and
   home paths are replaced by placeholders (`example-host`, `192.0.2.10`,
   `/home/user`). **Before the first push**, the history must be rewritten
