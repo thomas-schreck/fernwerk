@@ -35,7 +35,19 @@ import Testing
     /// A datagram with more descriptors than allowed: all of them are
     /// closed, none stays open in the receiver (A6).
     @Test func surplusDescriptorsAreClosed() throws {
-        func openCount() -> Int { (0 ..< 4096).filter { fcntl(Int32($0), F_GETFD) != -1 }.count }
+        // Copies of a pipe of this test's own are sent and counted: tests run
+        // in parallel, so a count of every descriptor would see theirs.
+        var pipeFDs: [Int32] = [0, 0]
+        #expect(pipe(&pipeFDs) == 0)
+        defer { pipeFDs.forEach { close($0) } }
+        var marker = stat()
+        #expect(fstat(pipeFDs[0], &marker) == 0)
+        func openCount() -> Int {
+            (0 ..< 4096).filter { fd in
+                var st = stat()
+                return fstat(Int32(fd), &st) == 0 && st.st_dev == marker.st_dev && st.st_ino == marker.st_ino
+            }.count
+        }
         var fds: [Int32] = [0, 0]
         #expect(socketpair(AF_UNIX, SOCK_DGRAM, 0, &fds) == 0)
         defer { fds.forEach { close($0) } }
@@ -46,7 +58,9 @@ import Testing
         var control = [UInt8](repeating: 0, count: (space + 3) & ~3)
         control.withUnsafeMutableBytes { raw in
             raw.storeBytes(of: cmsghdr(cmsg_len: socklen_t(space), cmsg_level: SOL_SOCKET, cmsg_type: SCM_RIGHTS), as: cmsghdr.self)
-            for i in 0 ..< count { raw.storeBytes(of: Int32(0), toByteOffset: MemoryLayout<cmsghdr>.size + 4 * i, as: Int32.self) }
+            for i in 0 ..< count {
+                raw.storeBytes(of: pipeFDs[0], toByteOffset: MemoryLayout<cmsghdr>.size + 4 * i, as: Int32.self)
+            }
         }
         var byte: UInt8 = 1
         let sent = withUnsafeMutablePointer(to: &byte) { p -> Int in
