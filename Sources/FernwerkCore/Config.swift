@@ -53,6 +53,36 @@ public enum ConfigParser {
     public static let maxMounts = 32
     static let mountKeys: Set<String> = ["name", "host", "path", "label", "read_only"]
 
+    /// Reads the config file without blocking: a FIFO or a link to
+    /// `/dev/zero` would otherwise stall the daemon (audit B11). nil if
+    /// there is no file.
+    public static func readFile(_ url: URL) throws(ConfigError) -> Data? {
+        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        if fd < 0 {
+            if errno == ENOENT { return nil }
+            throw ConfigError(L("The config file cannot be read."))
+        }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG else {
+            throw ConfigError(L("The config file is not a regular file."))
+        }
+        guard st.st_size <= maxBytes else {
+            throw ConfigError(L("The configuration is larger than %ld KiB.", maxBytes / 1024))
+        }
+        var data = Data(count: Int(st.st_size) + 1)
+        var total = 0
+        while total < data.count {
+            let n = data.withUnsafeMutableBytes { read(fd, $0.baseAddress! + total, $0.count - total) }
+            if n < 0 && errno == EINTR { continue }
+            guard n >= 0 else { throw ConfigError(L("The config file cannot be read.")) }
+            if n == 0 { break }
+            total += n
+        }
+        data.count = total
+        return data
+    }
+
     public static func parse(_ data: Data) throws(ConfigError) -> Settings {
         guard data.count <= maxBytes else {
             throw ConfigError(L("The configuration is larger than %ld KiB.", maxBytes / 1024))

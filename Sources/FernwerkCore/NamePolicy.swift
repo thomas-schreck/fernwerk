@@ -32,9 +32,11 @@ public enum NamePolicy {
         if bytes.contains(0x2F) || bytes.contains(0) { return .failure(.slashOrNUL) }
         guard let name = String(validating: bytes, as: UTF8.self) else { return .failure(.invalidUTF8) }
         if name == "." || name == ".." { return .failure(.dotOrDotDot) }
+        var previous: Unicode.Scalar?
         for s in name.unicodeScalars {
             if isControl(s) { return .failure(.controlCharacter) }
-            if isBidiOrInvisible(s) { return .failure(.bidiOrInvisible) }
+            if isBidiOrInvisible(s, after: previous) { return .failure(.bidiOrInvisible) }
+            previous = s
         }
         if isDirectory, isPackageName(name) { return .failure(.package) }
         return .success(name)
@@ -56,21 +58,41 @@ public enum NamePolicy {
         s.value < 0x20 || (0x7F ... 0x9F).contains(s.value)
     }
 
-    /// Bidi controls and zero-width characters: they make `invoice‮fdp.app`
+    /// Bidi controls and invisible characters: they make `invoice‮fdp.app`
     /// display as `invoiceppa.pdf`, or two different names look identical.
-    static func isBidiOrInvisible(_ s: Unicode.Scalar) -> Bool {
+    /// Judged by Unicode property, not by a list, so fillers, tags and
+    /// variation selectors are covered too (audit A9). The one exception is
+    /// an emoji's presentation selector, which is visible as the emoji.
+    static func isBidiOrInvisible(_ s: Unicode.Scalar, after previous: Unicode.Scalar? = nil) -> Bool {
         switch s.value {
-        case 0x061C, 0x200E, 0x200F, 0x202A ... 0x202E, 0x2066 ... 0x2069: true
-        case 0x200B ... 0x200D, 0x2060, 0xFEFF: true
-        default: false
+        case 0x061C, 0x200E, 0x200F, 0x202A ... 0x202E, 0x2066 ... 0x2069: return true
+        case 0x200B ... 0x200D, 0x2060, 0xFEFF: return true
+        case 0xFE0E, 0xFE0F: return previous?.properties.isEmoji != true
+        default: break
+        }
+        if s.properties.isDefaultIgnorableCodePoint { return true }
+        switch s.properties.generalCategory {
+        case .format, .lineSeparator, .paragraphSeparator: return true
+        default: return false
         }
     }
 
     /// Two names that APFS (case-insensitive, normalization-insensitive)
     /// would treat as one get the same key.
     public static func collisionKey(_ name: String) -> String {
-        name.decomposedStringWithCanonicalMapping.folding(options: [.caseInsensitive], locale: nil)
+        let folded = name.decomposedStringWithCanonicalMapping.folding(options: [.caseInsensitive], locale: nil)
+        // Case folds that Foundation misses and APFS applies (audit A11).
+        guard folded.unicodeScalars.contains(where: { extraFolds[$0.value] != nil }) else { return folded }
+        var out = String.UnicodeScalarView()
+        for s in folded.unicodeScalars { out.append(extraFolds[s.value].flatMap(Unicode.Scalar.init) ?? s) }
+        return String(out)
     }
+
+    /// CaseFolding.txt, status C, for the Cyrillic Extended-C letters.
+    static let extraFolds: [UInt32: UInt32] = [
+        0x1C80: 0x0432, 0x1C81: 0x0434, 0x1C82: 0x043E, 0x1C83: 0x0441, 0x1C84: 0x0442,
+        0x1C85: 0x0442, 0x1C86: 0x044A, 0x1C87: 0x0463, 0x1C88: 0xA64B,
+    ]
 
     /// Names to hide because they collide with another name of the same
     /// folder. All of them are hidden, none is preferred: any choice would let

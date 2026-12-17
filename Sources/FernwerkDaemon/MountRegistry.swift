@@ -68,22 +68,17 @@ public actor MountRegistry {
     public func load(activateAll: Bool) async -> ReloadResult {
         let settings: Settings
         do {
-            let data = try Data(contentsOf: settingsFile)
+            // No config file: nothing configured.
+            guard let data = try ConfigParser.readFile(settingsFile) else {
+                configError = nil
+                return await apply(Settings(mounts: []), activateAll: activateAll)
+            }
             settings = try ConfigParser.parse(data)
             configError = nil
-        } catch let e as ConfigError {
-            configError = e.description
-            log.error("config: \(e.description, privacy: .private)")
-            return ReloadResult(activated: [], removed: [], error: e.description)
         } catch {
-            // No config file: nothing configured, nothing removed.
-            configError = nil
-            settings = Settings(mounts: [])
-            if !FileManager.default.fileExists(atPath: settingsFile.path) {
-                return await apply(settings, activateAll: activateAll)
-            }
-            configError = L("The config file cannot be read.")
-            return ReloadResult(activated: [], removed: [], error: configError)
+            configError = error.description
+            log.error("config: \(error.description, privacy: .private)")
+            return ReloadResult(activated: [], removed: [], error: error.description)
         }
         return await apply(settings, activateAll: activateAll)
     }

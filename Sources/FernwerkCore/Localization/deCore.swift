@@ -38,6 +38,7 @@ extension L10n {
         "The agent holds no keys (or asks on use).": "Der Agent hat keine Schlüssel (oder fragt erst bei Benutzung).",
         "The agent socket does not exist.": "Der Agent-Socket existiert nicht.",
         "The config file cannot be read.": "Die Konfigurationsdatei kann nicht gelesen werden.",
+        "The config file is not a regular file.": "Die Konfigurationsdatei ist keine normale Datei.",
         "The host alias is not defined in ~/.ssh/config.": "Der Host-Alias ist in ~/.ssh/config nicht definiert.",
         "The mount %@ is not in the Finder yet.": "Der Mount %@ ist noch nicht im Finder.",
         "activated: %@": "aktiviert: %@",

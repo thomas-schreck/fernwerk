@@ -299,6 +299,20 @@ func sha256(_ path: String) throws -> String {
         await #expect(throws: SFTPError.refused("not a regular file")) { try await s.client.download(s.path("fifo"), to: local.io) }
     }
 
+    /// FSTAT is the server's word: a size above the limit is refused before
+    /// a byte is written (audit A7).
+    @Test func downloadRefusesMoreThanMaxSize() async throws {
+        let s = try await LocalServer.start()
+        defer { Task { await s.stop() } }
+        try Data(count: 4096).write(to: URL(fileURLWithPath: s.path("src")))
+        let local = try LocalFile(s.path("dst"), create: true)
+        await #expect(throws: SFTPError.limitExceeded("larger than the free space")) {
+            try await s.client.download(s.path("src"), to: local.io, maxSize: 4095)
+        }
+        #expect(try FileManager.default.attributesOfItem(atPath: s.path("dst"))[.size] as? Int == 0)
+        _ = try await s.client.download(s.path("src"), to: local.io, maxSize: 4096)
+    }
+
     @Test func downloadDetectsChangeDuringTransfer() async throws {
         let s = try await LocalServer.start()
         defer { Task { await s.stop() } }

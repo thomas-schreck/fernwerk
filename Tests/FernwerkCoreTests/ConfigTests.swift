@@ -63,4 +63,26 @@ import Testing
         #expect(FernwerkPaths.settingsFile(environment: ["XDG_CONFIG_HOME": "/x"]).path == "/x/fernwerk/settings.json")
         #expect(FernwerkPaths.settingsFile(environment: ["XDG_CONFIG_HOME": ""]).path.hasSuffix("/.config/fernwerk/settings.json"))
     }
+
+    /// A FIFO or a link to a device must not block the daemon (audit B11).
+    @Test func readsOnlyRegularFiles() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fernwerk-config-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("settings.json")
+        #expect(try ConfigParser.readFile(file) == nil)
+
+        #expect(mkfifo(file.path, 0o600) == 0)
+        #expect(throws: ConfigError.self) { try ConfigParser.readFile(file) }
+        try FileManager.default.removeItem(at: file)
+
+        try FileManager.default.createSymbolicLink(atPath: file.path, withDestinationPath: "/dev/zero")
+        #expect(throws: ConfigError.self) { try ConfigParser.readFile(file) }
+        try FileManager.default.removeItem(at: file)
+
+        try Data(count: ConfigParser.maxBytes + 1).write(to: file)
+        #expect(throws: ConfigError.self) { try ConfigParser.readFile(file) }
+        try Data(#"{"mounts":[]}"#.utf8).write(to: file)
+        #expect(try ConfigParser.readFile(file) == Data(#"{"mounts":[]}"#.utf8))
+    }
 }

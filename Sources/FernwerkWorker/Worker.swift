@@ -151,10 +151,12 @@ public final class Worker: @unchecked Sendable {
             guard p.utf8.count <= WorkerProtocol.maxPath else { throw SFTPError.limitExceeded("path too long") }
             return .text(p)
         case .download(let path):
-            let attrs = try await client.download(path, to: FileDescriptorIO(fd: descriptor!), control: control(for: id))
+            let attrs = try await client.download(
+                path, to: FileDescriptorIO(fd: descriptor!), maxSize: Self.freeSpace(descriptor!), control: control(for: id))
             return .entry(Self.entry(attrs))
         case .readRange(let path, let offset, let length, let expected):
             guard expected.type == .file else { throw SFTPError.refused("not a regular file") }
+            guard UInt64(length) <= Self.freeSpace(descriptor!) else { throw SFTPError.limitExceeded("larger than the free space") }
             let attrs = try await client.downloadRange(
                 path, offset: offset, length: length, expectedSize: expected.size, expectedMtime: expected.mtime,
                 to: FileDescriptorIO(fd: descriptor!), control: control(for: id))
@@ -244,6 +246,16 @@ public final class Worker: @unchecked Sendable {
             e.linkTarget = link.flatMap { $0.count <= WorkerProtocol.maxPath ? $0 : nil }
         }
         return e
+    }
+
+    /// What may be written to the descriptor's volume, keeping 256 MiB free
+    /// for the system; unbounded if the volume cannot be asked.
+    static func freeSpace(_ fd: Int32) -> UInt64 {
+        var fs = statfs()
+        guard fstatfs(fd, &fs) == 0 else { return .max }
+        let free = UInt64(fs.f_bavail).multipliedReportingOverflow(by: UInt64(fs.f_bsize))
+        guard !free.overflow else { return .max }
+        return free.partialValue.subtractingReportingOverflow(256 << 20).overflow ? 0 : free.partialValue - (256 << 20)
     }
 
     static func entry(_ a: Attributes, name: [UInt8] = []) -> WorkerEntry {

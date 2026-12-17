@@ -37,6 +37,9 @@ public final class WorkerConnection: @unchecked Sendable {
         let interim: @Sendable (WorkerReply) -> Void
         var lastFrame: ContinuousClock.Instant
         var listed = 0
+        var progress: (done: UInt64, total: UInt64)?
+        var lastForwarded: ContinuousClock.Instant?
+        var temporaryEvents = 0
     }
 
     let socket: FrameSocket
@@ -237,24 +240,49 @@ public final class WorkerConnection: @unchecked Sendable {
     }
 
     private func deliver(_ id: UInt32, _ reply: WorkerReply) throws {
-        let (entry, finished): (Pending, Bool) = try lock.withLock {
+        let (entry, finished): (Pending?, Bool) = try lock.withLock {
             guard var p = pending[id] else { throw ProtocolViolation("reply to unknown request \(id)") }
             guard Self.allowed(reply, for: p.request) else { throw ProtocolViolation("unexpected reply") }
-            if case .progress(let done, let total) = reply {
+            // Only an interim reply that moves on keeps a request alive, so a
+            // worker cannot hold one open with empty frames (audit A11).
+            var movesOn = true
+            var forward = true
+            switch reply {
+            case .progress(let done, let total):
                 guard done <= total, total <= UInt64(Int64.max) else { throw ProtocolViolation("progress out of range") }
-            }
-            if case .entries(let list, _) = reply {
+                if let last = p.progress {
+                    guard total == last.total, done >= last.done else { throw ProtocolViolation("progress went back") }
+                    movesOn = done > last.done
+                }
+                p.progress = (done, total)
+                // At most ten updates a second go on to XPC (audit B11).
+                let now = ContinuousClock.now
+                if done != total, let last = p.lastForwarded, now - last < .milliseconds(100) {
+                    forward = false
+                } else {
+                    p.lastForwarded = now
+                }
+            case .entries(let list, let last):
+                guard last || !list.isEmpty else { throw ProtocolViolation("empty listing frame") }
                 p.listed += list.count
                 guard p.listed <= 100_000 else { throw ProtocolViolation("listing above 100000 entries") }
+            case .temporaryCreated, .temporaryOwner, .temporaryRemoved:
+                // An upload makes a few temporary files; cleaning up after a
+                // crash may remove many, one event each.
+                guard case .upload = p.request else { break }
+                p.temporaryEvents += 1
+                guard p.temporaryEvents <= 64 else { throw ProtocolViolation("too many temporary file events") }
+            default: break
             }
-            p.lastFrame = .now
+            if movesOn { p.lastFrame = .now }
             if reply.isInterim {
                 pending[id] = p
-                return (p, false)
+                return (forward ? p : nil, false)
             }
             pending[id] = nil
             return (p, true)
         }
+        guard let entry else { return }
         if finished {
             entry.continuation.resume(returning: reply)
         } else {

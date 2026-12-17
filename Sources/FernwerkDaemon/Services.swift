@@ -7,6 +7,11 @@ public final class Daemon: NSObject, NSXPCListenerDelegate, @unchecked Sendable 
     public let registry: MountRegistry
     let version: String
     let transfers = TransferTable()
+    /// Limits over all files connections together (audit B11).
+    let allRequests = RequestGate(limit: 1024)
+    static let maxFilesConnections = 64
+    private let connectionLock = NSLock()
+    private var filesConnections = 0
     private let log = Logger(subsystem: "de.schreck-thomas.fernwerk", category: "xpc")
     private var listeners: [NSXPCListener] = []
     private var filesListener: NSXPCListener?
@@ -42,11 +47,23 @@ public final class Daemon: NSObject, NSXPCListenerDelegate, @unchecked Sendable 
         // (setConnectionCodeSigningRequirement); a connection that fails it
         // never reaches this point.
         if listener === filesListener {
+            let admitted = connectionLock.withLock {
+                guard filesConnections < Self.maxFilesConnections else { return false }
+                filesConnections += 1
+                return true
+            }
+            guard admitted else {
+                log.error("refusing a files connection: \(Self.maxFilesConnections) are open")
+                return false
+            }
             let service = FilesService(daemon: self, connection: c)
             c.exportedInterface = NSXPCInterface(with: FilesXPC.self)
             c.exportedObject = service
             c.remoteObjectInterface = NSXPCInterface(with: ProgressXPC.self)
-            c.invalidationHandler = { [transfers] in transfers.cancelAll(owner: ObjectIdentifier(service)) }
+            c.invalidationHandler = { [transfers, weak self] in
+                transfers.cancelAll(owner: ObjectIdentifier(service))
+                self?.connectionLock.withLock { self?.filesConnections -= 1 }
+            }
         } else {
             c.exportedInterface = NSXPCInterface(with: ControlXPC.self)
             c.exportedObject = ControlService(daemon: self)
@@ -58,21 +75,37 @@ public final class Daemon: NSObject, NSXPCListenerDelegate, @unchecked Sendable 
 
 // MARK: Files
 
-/// Limits per connection (plan 8.3): at most 256 requests at a time.
+/// Requests at a time (plan 8.3): 256 per connection, inside a limit for
+/// all connections together.
 final class RequestGate: @unchecked Sendable {
     private let lock = NSLock()
     private var running = 0
-    static let limit = 256
+    let limit: Int
+    let parent: RequestGate?
+
+    init(limit: Int = 256, parent: RequestGate? = nil) {
+        self.limit = limit
+        self.parent = parent
+    }
 
     func enter() -> Bool {
-        lock.withLock {
-            guard running < Self.limit else { return false }
+        let entered = lock.withLock {
+            guard running < limit else { return false }
             running += 1
             return true
         }
+        guard entered else { return false }
+        if let parent, !parent.enter() {
+            lock.withLock { running -= 1 }
+            return false
+        }
+        return true
     }
 
-    func leave() { lock.withLock { running -= 1 } }
+    func leave() {
+        lock.withLock { running -= 1 }
+        parent?.leave()
+    }
 }
 
 final class TransferTable: @unchecked Sendable {
@@ -167,12 +200,13 @@ final class TransferTable: @unchecked Sendable {
 final class FilesService: NSObject, FilesXPC, @unchecked Sendable {
     unowned let daemon: Daemon
     weak var connection: NSXPCConnection?
-    let gate = RequestGate()
+    let gate: RequestGate
     private let log = Logger(subsystem: "de.schreck-thomas.fernwerk", category: "files")
 
     init(daemon: Daemon, connection: NSXPCConnection) {
         self.daemon = daemon
         self.connection = connection
+        gate = RequestGate(parent: daemon.allRequests)
     }
 
     private typealias Reply = @Sendable (Data?, Data?) -> Void

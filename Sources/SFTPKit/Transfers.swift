@@ -102,10 +102,11 @@ public enum TemporaryEvent: Sendable, Hashable {
 extension SFTPClient {
     /// Plan 7.5: only a regular file, checked by LSTAT and again on the open
     /// handle; never more bytes than FSTAT reported; size and mtime must not
-    /// change during the transfer.
-    public func download(_ path: String, to sink: some DataSink, control: TransferControl = TransferControl()) async throws
-        -> Attributes
-    {
+    /// change during the transfer. `maxSize` bounds what a server can make
+    /// the Mac store, as FSTAT is the server's word (audit A7).
+    public func download(
+        _ path: String, to sink: some DataSink, maxSize: UInt64 = .max, control: TransferControl = TransferControl()
+    ) async throws -> Attributes {
         try await withTransferSlot {
             // LSTAT first: opening a FIFO would block the single-threaded server.
             guard try await lstat(path).type == .file else { throw SFTPError.refused("not a regular file") }
@@ -117,6 +118,7 @@ extension SFTPClient {
             do {
                 let before = try await fstat(handle)
                 guard before.type == .file, let size = before.size else { throw SFTPError.refused("not a regular file") }
+                guard size <= maxSize else { throw SFTPError.limitExceeded("larger than the free space") }
                 let counter = ProgressCounter(total: size, report: control.progress)
                 try await pipelined(total: size, chunk: server?.maxReadLength ?? 32 * 1024, control: control) { offset, length in
                     var got = 0

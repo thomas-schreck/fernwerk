@@ -11,9 +11,11 @@ public enum DisplayPolicy {
     public static func sanitize(_ text: String, maxLength: Int = maxLength) -> String {
         var out = ""
         var count = 0
+        var previous: Unicode.Scalar?
         for s in text.unicodeScalars {
+            defer { previous = s }
             let piece: String
-            if NamePolicy.isControl(s) || NamePolicy.isBidiOrInvisible(s) {
+            if NamePolicy.isControl(s) || NamePolicy.isBidiOrInvisible(s, after: previous) {
                 piece = s.value <= 0xFF ? String(format: "\\x%02X", s.value) : String(format: "\\u{%04X}", s.value)
             } else {
                 piece = String(s)

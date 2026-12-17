@@ -37,6 +37,16 @@ enum Hostile {
         case "endless-listing":
             let chunk = [WorkerEntry](repeating: entry, count: WorkerProtocol.entriesPerFrame)
             for _ in 0 ..< 60 { try? socket.send(WorkerReply.entries(chunk, last: false).encode(id: id)) }
+        case "empty-frames":
+            for _ in 0 ..< 5 { try? socket.send(WorkerReply.entries([], last: false).encode(id: id)) }
+        case "progress-back":
+            try? socket.send(WorkerReply.progress(done: 10, total: 100).encode(id: id))
+            try? socket.send(WorkerReply.progress(done: 5, total: 100).encode(id: id))
+        case "progress-stall":
+            for _ in 0 ..< 50 {
+                try? socket.send(WorkerReply.progress(done: 10, total: 100).encode(id: id))
+                usleep(50_000)
+            }
         case "hostile-names":
             let names = ["..", ".", "a/b", "ok", "e\u{202E}vil", "x\u{1B}[2J", "Evil.app"]
             var list = names.map { WorkerEntry(name: Array($0.utf8), type: $0 == "Evil.app" ? .directory : .file) }

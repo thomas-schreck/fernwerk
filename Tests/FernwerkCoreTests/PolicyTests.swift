@@ -37,6 +37,29 @@ import Testing
         }
     }
 
+    /// By Unicode property, not by list (audit A9); an emoji keeps its
+    /// presentation selector.
+    @Test func rejectsInvisibleCharactersByProperty() {
+        let invisible: [Unicode.Scalar] = [
+            "\u{AD}", "\u{34F}", "\u{115F}", "\u{180E}", "\u{2028}", "\u{2029}", "\u{2062}", "\u{206B}",
+            "\u{3164}", "\u{FFA0}", "\u{FFF9}", "\u{FE00}", "\u{E0041}", "\u{E0100}",
+        ]
+        for s in invisible {
+            let n = "a" + String(s) + "b"
+            #expect(rejection(n) == .bidiOrInvisible, "\(n.unicodeScalars.map { String($0.value, radix: 16) })")
+        }
+        #expect(rejection("a\u{FE0F}b") == .bidiOrInvisible)
+        #expect(rejection("love \u{2764}\u{FE0F}.txt") == nil)
+        #expect(rejection("Grüße 日本語 ½.txt") == nil)
+        #expect(DisplayPolicy.sanitize("a\u{3164}b") == "a\\u{3164}b")
+    }
+
+    /// Letters APFS folds together and Foundation does not (audit A11).
+    @Test func collisionKeyFollowsAPFS() {
+        #expect(NamePolicy.collidingNames(["\u{1C80}", "\u{0412}"]) == ["\u{1C80}", "\u{0412}"])
+        #expect(NamePolicy.collidingNames(["x\u{1C88}", "x\u{A64A}"]).count == 2)
+    }
+
     @Test func packageDirectoriesOnly() {
         for n in ["Evil.app", "x.APP", "y.Bundle", "z.pkg", "w.mpkg", "p.prefPane", "k.kext", "q.plugin", "o.osax"] {
             #expect(rejection(n, dir: true) == .package, "\(n)")
@@ -194,6 +217,8 @@ extension SymlinkPolicyTests {
         #expect(SymlinkPolicy.localTarget("docs\u{0600}/../../x", linkParent: [], root: root) == nil)
         #expect(SymlinkPolicy.localTarget("\(root)/a\u{1B}b", linkParent: [], root: root) == nil)
         #expect(PathPolicy.split("a\u{0600}/..", omittingEmpty: false) == ["a\u{0600}", ".."])
-        #expect(throws: PathPolicy.Rejection.dotComponent) { try PathPolicy.components(of: "a\u{0600}/..") }
+        // U+0600 is itself an invisible format character now (audit A9);
+        // U+0D4E is a visible prepend letter with the same effect on "/".
+        #expect(throws: PathPolicy.Rejection.dotComponent) { try PathPolicy.components(of: "a\u{0D4E}/..") }
     }
 }

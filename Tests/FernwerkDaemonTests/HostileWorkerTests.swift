@@ -7,14 +7,16 @@ import Testing
 /// The daemon treats the worker as compromised (plan 4.2): every reply is
 /// checked against its request, anything unexpected ends the session.
 @Suite struct HostileWorkerTests {
-    func connect(_ mode: String, metadataTimeout: Duration = .seconds(45)) async throws -> WorkerConnection {
+    func connect(
+        _ mode: String, metadataTimeout: Duration = .seconds(45), timeouts: WorkerConnection.Timeouts? = nil
+    ) async throws -> WorkerConnection {
         let script = FileManager.default.temporaryDirectory.appendingPathComponent("fernwerk-hostile-\(UUID().uuidString)")
         let probe = buildDirectory.appendingPathComponent("fernwerk-probe").path
         try "#!/bin/sh\nexec '\(probe)' hostile-\(mode)\n".write(to: script, atomically: true, encoding: .utf8)
         chmod(script.path, 0o755)
         defer { try? FileManager.default.removeItem(at: script) }
-        var t = WorkerConnection.Timeouts()
-        t.metadata = metadataTimeout
+        var t = timeouts ?? WorkerConnection.Timeouts()
+        if timeouts == nil { t.metadata = metadataTimeout }
         let (c, home) = try await WorkerConnection.start(
             worker: script.path, transport: TransportCommand(executable: "/bin/cat", arguments: [], environment: [:]),
             timeouts: t)
@@ -22,10 +24,11 @@ import Testing
         return c
     }
 
-    @Test(arguments: ["unknown-id", "wrong-kind", "descriptor", "garbage", "trailing", "too-many-entries"])
+    @Test(arguments: ["unknown-id", "wrong-kind", "descriptor", "garbage", "trailing", "too-many-entries", "empty-frames"])
     func endsSession(_ mode: String) async throws {
         let c = try await connect(mode)
-        let request: WorkerRequest = mode == "too-many-entries" ? .list(path: "/srv") : .lstat(path: "/srv/x")
+        let listing = mode == "too-many-entries" || mode == "empty-frames"
+        let request: WorkerRequest = listing ? .list(path: "/srv") : .lstat(path: "/srv/x")
         await #expect(throws: WorkerFailure.self) { try await c.call(request) }
         #expect(c.isEnded)
         await waitUntilGone(c.workerPID)
@@ -36,6 +39,24 @@ import Testing
         let c = try await connect("endless-listing")
         await #expect(throws: WorkerFailure(.protocolViolation, "listing above 100000 entries")) {
             try await c.call(.list(path: "/srv"))
+        }
+    }
+
+    /// Progress must not go back, and repeating it keeps nothing alive
+    /// (audit A11).
+    @Test func progressMustMoveOn() async throws {
+        let back = try await connect("progress-back")
+        let fd = open("/dev/null", O_WRONLY)
+        await #expect(throws: WorkerFailure(.protocolViolation, "progress went back")) {
+            try await back.call(.download(path: "/srv/x"), descriptor: fd)
+        }
+
+        var t = WorkerConnection.Timeouts()
+        t.transfer = .milliseconds(800)
+        let stall = try await connect("progress-stall", timeouts: t)
+        let fd2 = open("/dev/null", O_WRONLY)
+        await #expect(throws: WorkerFailure(.timeout, "worker did not answer")) {
+            try await stall.call(.download(path: "/srv/x"), descriptor: fd2)
         }
     }
 

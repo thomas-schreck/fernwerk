@@ -76,6 +76,8 @@ extension SFTPClient {
         _ = try await extended(ServerInfo.fsync, expectReply: false) { $0.string(handle.bytes) }
     }
 
+    static let maxKeptName = 255
+
     /// All entries of a folder except "." and "..", at most
     /// `maxEntriesPerFolder` (plan 7.3).
     public func listDirectory(_ path: String) async throws -> [NameEntry] {
@@ -85,7 +87,12 @@ extension SFTPClient {
             while true {
                 let reply = try await request(PacketType.readdir, expect: PacketType.name) { $0.string(handle.bytes) }
                 if case .status(StatusCode.eof, _) = reply { break }
-                for e in try Self.names(reply) where e.name != [0x2E] && e.name != [0x2E, 0x2E] {
+                for var e in try Self.names(reply) where e.name != [0x2E] && e.name != [0x2E, 0x2E] {
+                    // No Mac name is longer than 255 bytes. Keeping only "/"
+                    // bounds the memory (up to 4 KiB per name otherwise,
+                    // audit A11); a name with a slash is hidden by the name
+                    // policy and refused by the recursive delete.
+                    if e.name.count > Self.maxKeptName { e.name = [0x2F] }
                     out.append(e)
                     if out.count > configuration.maxEntriesPerFolder {
                         throw SFTPError.limitExceeded("more than \(configuration.maxEntriesPerFolder) entries")
