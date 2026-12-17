@@ -218,3 +218,17 @@ Owner decision (2026-12-16): A2 to A6, A8, A10 to A12 of
   `SIGN_ID ?= -`.
 - `doctor` checks the connection with an SFTP session only and runs no
   remote command (version 1 used `ssh <alias> true`).
+
+## D17 — M1 notes (2026-12-16)
+
+- CI workflows (V8) wait until the GitHub repository exists (D9). Until
+  then `make lint test test-asan` runs locally before each commit.
+- Symlink targets are shown only if every component passes NamePolicy, so
+  a target cannot carry control or bidi characters into the Finder.
+- `removeTree` checks each directory again with LSTAT before deleting its
+  entries. SFTP v3 has no `openat`, so a swap by another user on the
+  server between that check and the REMOVE stays possible (residual risk,
+  plan section 2).
+- Without `posix-rename@openssh.com`, replacing a file is LSTAT, REMOVE,
+  RENAME: a short window without the target. OpenSSH servers announce the
+  extension; the fallback is tested but not expected in practice.
