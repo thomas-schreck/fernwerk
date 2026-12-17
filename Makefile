@@ -1,7 +1,9 @@
 # fernwerk — build without Xcode (Command Line Tools only)
 VERSION ?= $(eval VERSION := $(shell scripts/version.sh))$(VERSION)
 BUILD   ?= 1
-COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null)
+# With uncommitted changes the commit is marked, so a build never claims to
+# be a commit it is not (audit D6).
+COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null)$(shell test -z "$$(git status --porcelain 2>/dev/null)" || echo -dirty)
 # Only release builds update (UPDATES=1 with a rising BUILD number): any
 # other build, build number 1, would be replaced by the first release.
 UPDATES ?= 0
@@ -25,7 +27,7 @@ NOTARY_PROFILE ?=
 export NOTARY_PROFILE
 NOTARIZE := $(if $(or $(NOTARY_PROFILE),$(NOTARY_KEY_PATH)),scripts/notarize.sh)
 
-.PHONY: test test-asan build coverage format lint clean app install-app check-sign dist icon
+.PHONY: test test-asan build coverage format lint clean app install-app check-sign check-dist dist icon
 
 test:
 	swift test
@@ -60,6 +62,8 @@ app: check-sign
 	swift build -c release --product fernwerk
 	swift build -c release --product FernwerkApp
 	rm -rf $(APP)
+	# Packed artifacts of an earlier build do not belong to this one (audit D6).
+	rm -f dist/Fernwerk-*.dmg dist/Fernwerk-*.zip dist/SHA256SUMS dist/appcast.xml
 	mkdir -p $(MACOS) $(APP)/Contents/Helpers $(APP)/Contents/Library/LaunchAgents $(APP)/Contents/Resources
 	cp Resources/Info.plist $(APP)/Contents/Info.plist
 	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" -c "Set :CFBundleVersion $(BUILD)" \
@@ -119,9 +123,18 @@ install-app: app
 # Release artifacts (plan 13): the app notarized and stapled before packing,
 # then ZIP and DMG (signed, notarized, stapled) and SHA256SUMS. CI with the
 # protected release environment follows once the GitHub repository exists.
-dist: app
+# Checked before anything is built. A release with updates is exactly its
+# tag: nothing uncommitted, HEAD at v$(VERSION). Without UPDATES=1 the result
+# is a trial build that never updates; do not publish it (audit D6).
+check-dist:
 	@test -n "$(NOTARIZE)" || { echo 'make dist: set NOTARY_PROFILE (notarytool keychain profile)'; exit 2; }
 	@if [ "$(UPDATES)" = 1 ] && [ "$(BUILD)" = 1 ]; then echo 'make dist UPDATES=1: set BUILD above the last release (Sparkle compares it)'; exit 2; fi
+	@if [ "$(UPDATES)" = 1 ]; then \
+		test -z "$$(git status --porcelain)" || { echo 'make dist UPDATES=1: uncommitted changes'; exit 2; }; \
+		test "$$(git describe --tags --exact-match 2>/dev/null)" = "v$(VERSION)" || { echo 'make dist UPDATES=1: HEAD is not tagged v$(VERSION)'; exit 2; }; \
+	fi
+
+dist: check-dist app
 	rm -rf .build/dist && mkdir -p .build/dist/dmg
 	rm -f dist/Fernwerk-*.dmg dist/Fernwerk-*.zip dist/SHA256SUMS dist/appcast.xml
 	$(NOTARIZE) $(APP)

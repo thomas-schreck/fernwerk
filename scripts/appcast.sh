@@ -22,6 +22,15 @@ sign() {
 	fi
 }
 
+# The key must be the one the app trusts, or every installation would refuse
+# the update. Checked for the keychain key only; a key from the environment
+# (CI) cannot be compared here.
+want=$(/usr/libexec/PlistBuddy -c 'Print SUPublicEDKey' Resources/Info.plist)
+if [ -z "${SPARKLE_ED_KEY:-}" ] && [ "$("$bin/generate_keys" -p)" != "$want" ]; then
+	echo "appcast.sh: the keychain's Sparkle key is not SUPublicEDKey of Resources/Info.plist" >&2
+	exit 1
+fi
+
 # sparkle:edSignature="…" length="…"
 enclosure=$(sign "$zip")
 cat > "$out" <<XML
@@ -29,6 +38,7 @@ cat > "$out" <<XML
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
     <title>Fernwerk</title>
+    <sparkle:bundleIdentifier>de.schreck-thomas.fernwerk</sparkle:bundleIdentifier>
     <item>
       <title>Fernwerk $version</title>
       <pubDate>$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')</pubDate>
@@ -43,3 +53,4 @@ cat > "$out" <<XML
 XML
 # Embeds the feed signature (SURequireSignedFeed).
 sign --disable-signing-warning "$out"
+sign --verify "$out" >/dev/null || { echo "appcast.sh: the signed feed does not verify" >&2; exit 1; }

@@ -28,9 +28,11 @@ public final class Daemon: NSObject, NSXPCListenerDelegate, @unchecked Sendable 
             let l = NSXPCListener(machServiceName: name)
             l.setConnectionCodeSigningRequirement(requirement)
             l.delegate = self
-            l.resume()
-            listeners.append(l)
+            // Before resume: the role of a connection is decided by this
+            // (audit B4).
             if name == XPCNames.files { filesListener = l }
+            listeners.append(l)
+            l.resume()
         }
         log.info("fernwerkd \(self.version, privacy: .public) started")
     }
@@ -76,21 +78,51 @@ final class RequestGate: @unchecked Sendable {
 final class TransferTable: @unchecked Sendable {
     struct Item {
         let owner: ObjectIdentifier
-        let task: Task<Void, Never>
+        /// Set by `start`; the entry exists before its task runs.
+        var task: Task<Void, Never>?
         var status: TransferStatus
+        /// Cancelled from the menu or the CLI.
+        var stopped = false
+        /// Cancelled before `start`: the task is cancelled as it arrives.
+        var cancelled = false
     }
     private let lock = NSLock()
     private var items: [String: Item] = [:]
 
     func key(_ owner: ObjectIdentifier, _ id: String) -> String { "\(owner.hashValue)/\(id)" }
 
-    func add(owner: ObjectIdentifier, id: String, task: Task<Void, Never>, status: TransferStatus) -> Bool {
+    /// Enters a transfer before its task exists, so a second request with
+    /// the same id is refused without ever running and the task's `finish`
+    /// only ever removes its own entry (audit B1).
+    func reserve(owner: ObjectIdentifier, id: String, status: TransferStatus) -> Bool {
         lock.withLock {
             let k = key(owner, id)
             guard items[k] == nil else { return false }
-            items[k] = Item(owner: owner, task: task, status: status)
+            var status = status
+            status.token = UUID().uuidString
+            items[k] = Item(owner: owner, status: status)
             return true
         }
+    }
+
+    func start(owner: ObjectIdentifier, id: String, task: Task<Void, Never>) {
+        lock.withLock {
+            let k = key(owner, id)
+            guard items[k] != nil else { return task.cancel() }
+            items[k]?.task = task
+            if items[k]?.cancelled == true { task.cancel() }
+        }
+    }
+
+    func add(owner: ObjectIdentifier, id: String, task: Task<Void, Never>, status: TransferStatus) -> Bool {
+        guard reserve(owner: owner, id: id, status: status) else { return false }
+        start(owner: owner, id: id, task: task)
+        return true
+    }
+
+    private func cancelUnlocked(_ k: String) {
+        items[k]?.cancelled = true
+        items[k]?.task?.cancel()
     }
 
     func progress(owner: ObjectIdentifier, id: String, done: UInt64, total: UInt64) {
@@ -102,11 +134,32 @@ final class TransferTable: @unchecked Sendable {
 
     func finish(owner: ObjectIdentifier, id: String) { lock.withLock { items[key(owner, id)] = nil } }
 
-    func cancel(owner: ObjectIdentifier, id: String) { lock.withLock { items[key(owner, id)]?.task.cancel() } }
+    func cancel(owner: ObjectIdentifier, id: String) { lock.withLock { cancelUnlocked(key(owner, id)) } }
 
     func cancelAll(owner: ObjectIdentifier) {
-        lock.withLock { for (_, i) in items where i.owner == owner { i.task.cancel() } }
+        lock.withLock { for (k, i) in items where i.owner == owner { cancelUnlocked(k) } }
     }
+
+    /// From the menu or the CLI (control service): by token, or all for nil;
+    /// only cancellable transfers. Marked stopped, so the extension excludes
+    /// a new file from sync instead of the system retrying it.
+    @discardableResult
+    func cancel(token: String?) -> Int {
+        lock.withLock {
+            let keys = items.filter { (token == nil || $0.value.status.token == token) && $0.value.status.cancellable }.map(\.key)
+            for k in keys {
+                items[k]?.stopped = true
+                cancelUnlocked(k)
+            }
+            return keys.count
+        }
+    }
+
+    /// "Pause syncing": the mount's transfers end as cancelled by the
+    /// system, which retries them after "Resume".
+    func cancel(mount: String) { lock.withLock { for (k, i) in items where i.status.mount == mount { cancelUnlocked(k) } } }
+
+    func isStopped(owner: ObjectIdentifier, id: String) -> Bool { lock.withLock { items[key(owner, id)]?.stopped ?? false } }
 
     var all: [TransferStatus] { lock.withLock { items.values.map(\.status) } }
 }
@@ -215,6 +268,19 @@ final class FilesService: NSObject, FilesXPC, @unchecked Sendable {
         let owner = ObjectIdentifier(self)
         let registry = daemon.registry
         let table = daemon.transfers
+        // The mount name is shown in status as it is: only a valid name gets
+        // into the table.
+        guard ConfigParser.isValidName(request.mount) else {
+            gate.leave()
+            return reply(nil, XPCCoding.encode(RemoteError(.unknownMount)))
+        }
+        let name = (request.path as NSString).lastPathComponent
+        var status = TransferStatus(mount: request.mount, name: DisplayPolicy.sanitize(name), upload: upload, done: 0, total: 0)
+        status.cancellable = !(upload && request.replacing)
+        guard table.reserve(owner: owner, id: request.transferID, status: status) else {
+            gate.leave()
+            return reply(nil, XPCCoding.encode(RemoteError(.refused, "transfer id in use")))
+        }
         let progressProxy = ProgressRelay(connection?.remoteObjectProxyWithErrorHandler { _ in } as? ProgressXPC)
         let id = request.transferID
         let task = Task { [gate] in
@@ -241,17 +307,15 @@ final class FilesService: NSObject, FilesXPC, @unchecked Sendable {
                     }()
                 withExtendedLifetime(handle) {}
                 reply(XPCCoding.encode(entry), nil)
-            } catch let e as RemoteError {
-                reply(nil, XPCCoding.encode(e))
             } catch {
-                reply(nil, XPCCoding.encode(RemoteError(.failed)))
+                if table.isStopped(owner: owner, id: id) {
+                    reply(nil, XPCCoding.encode(RemoteError(.stopped)))
+                } else {
+                    reply(nil, XPCCoding.encode(error as? RemoteError ?? RemoteError(.failed)))
+                }
             }
         }
-        let name = (request.path as NSString).lastPathComponent
-        let status = TransferStatus(mount: request.mount, name: DisplayPolicy.sanitize(name), upload: upload, done: 0, total: 0)
-        if !table.add(owner: owner, id: id, task: task, status: status) {
-            task.cancel()
-        }
+        table.start(owner: owner, id: id, task: task)
     }
 }
 
@@ -292,6 +356,30 @@ final class ControlService: NSObject, ControlXPC, @unchecked Sendable {
     func doctor(_ mount: String?, reply: @escaping @Sendable (Data?, Data?) -> Void) {
         let registry = daemon.registry
         Task { reply(XPCCoding.encode(await Doctor.run(registry: registry, mount: mount)), nil) }
+    }
+
+    func cancelTransfer(_ token: String?, reply: @escaping @Sendable (Data?, Data?) -> Void) {
+        guard token.map({ $0.utf8.count <= 64 }) ?? true else {
+            return reply(nil, XPCCoding.encode(RemoteError(.failed, "bad token")))
+        }
+        reply(XPCCoding.encode(daemon.transfers.cancel(token: token)), nil)
+    }
+
+    func pause(_ mount: String, paused: Bool, reply: @escaping @Sendable (Data?, Data?) -> Void) {
+        let registry = daemon.registry
+        let transfers = daemon.transfers
+        Task {
+            guard await registry.activeMounts().contains(where: { $0.name == mount }) else {
+                return reply(nil, XPCCoding.encode(RemoteError(.unknownMount)))
+            }
+            do {
+                try await registry.domains.setPaused(mount, paused)
+                if paused { transfers.cancel(mount: mount) }
+                reply(XPCCoding.encode(paused), nil)
+            } catch {
+                reply(nil, XPCCoding.encode(error as? RemoteError ?? RemoteError(.failed, "\((error as NSError).code)")))
+            }
+        }
     }
 }
 

@@ -59,6 +59,8 @@ public struct RemoteError: Error, Codable, Sendable, Equatable, CustomStringConv
     public enum Code: String, Codable, Sendable {
         case noSuchItem, permissionDenied, serverUnreachable, notAuthenticated, insufficientQuota, exists
         case deletionRejected, readOnly, invalidPath, unknownMount, pendingReload, refused, cancelled, failed
+        /// Cancelled from the menu or the CLI, not by the system (D25).
+        case stopped
     }
 
     public var code: Code

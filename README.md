@@ -94,6 +94,12 @@ IdentityFile, IdentityAgent, ProxyJump, ciphers, known_hosts files.
 - Writing replaces a file through a temporary file (`.fernwerk-….part`,
   mode 0600) and a rename, so a broken transfer never leaves a half-written
   file. The last writer wins; there is no conflict detection.
+- Copying into a Fernwerk folder finishes at once in the Finder; the upload
+  runs afterwards in the background (the menu shows it). "Cancel transfer"
+  in the menu (or `fernwerk cancel <id>`) stops the upload of a new file:
+  the file stays on your Mac, marked as not synced, until you change it.
+  Uploads that replace a file cannot be cancelled. "Pause syncing" stops
+  every transfer of a mount until you resume it.
 - macOS keeps local copies of files you opened and evicts them when space
   is needed. They are on your disk: use FileVault.
 
@@ -106,6 +112,8 @@ Fernwerk checks for updates with Sparkle and asks before installing one
 
 ```
 fernwerk status      mounts, connection state, last error, transfers
+fernwerk cancel ID   cancel a transfer (--all for every one)
+fernwerk pause NAME  pause syncing a mount (fernwerk resume NAME)
 fernwerk doctor      config, agent, ssh -G values, SFTP session check
 fernwerk log -f      Fernwerk's log
 ```

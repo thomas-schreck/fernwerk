@@ -125,7 +125,7 @@ public enum ConfigParser {
     }
 
     /// Mount names become domain identifiers and database file names.
-    static func isValidName(_ name: String) -> Bool {
+    public static func isValidName(_ name: String) -> Bool {
         let b = Array(name.utf8)
         guard (1 ... 32).contains(b.count) else { return false }
         func ok(_ c: UInt8) -> Bool { (0x61 ... 0x7A).contains(c) || (0x30 ... 0x39).contains(c) }

@@ -23,6 +23,14 @@
 	<key>SUFeedURL</key><string>https://github.com/thomas-schreck/fernwerk/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key><string>vYVHPBVkmClClz3mRTv2Hiy7+vU4ZsNOy+BIysReT8s=</string>
 	<key>SURequireSignedFeed</key><true/>
+	<!-- 0: an unsigned feed is never accepted (the default accepts one
+	     after 20 days of failures), and an update without the EdDSA
+	     signature is never accepted on its code signature alone. The feed
+	     must name this app: the EdDSA key is shared with the siblings.
+	     Updates are installed only after asking (audit D1, D3, D5). -->
+	<key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
+	<key>SURequireFeedBundleIdentifier</key><true/>
+	<key>SUAllowsAutomaticUpdates</key><false/>
 	<key>SUVerifyUpdateBeforeExtraction</key><true/>
 	<key>SUEnableSystemProfiling</key><false/>
 </dict>

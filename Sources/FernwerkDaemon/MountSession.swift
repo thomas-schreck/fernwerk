@@ -31,6 +31,8 @@ public actor MountSession {
     private var connecting: Task<WorkerConnection, Error>?
     private var root: String?
     private var lastUse = ContinuousClock.now
+    private var inFlight = 0
+    private var closed = false
     private var idleTask: Task<Void, Never>?
     public private(set) var state: State = .idle
     public private(set) var lastError: RemoteError?
@@ -160,6 +162,7 @@ public actor MountSession {
     }
 
     public func close() {
+        closed = true
         connection?.terminate(WorkerFailure(.connectionLost, "closed"))
         connection = nil
         connecting?.cancel()
@@ -245,6 +248,8 @@ public actor MountSession {
         case .symlink: kind = .symlink
         case .other: return nil
         }
+        // What the extension and the database store as Int64 (audit A2).
+        guard e.size <= UInt64(Int64.max), e.mtime <= UInt64(UInt32.max) else { return nil }
         let name: String
         if e.name.isEmpty && folder.isEmpty {
             name = ""  // the mount root itself
@@ -271,8 +276,13 @@ public actor MountSession {
         var reply: WorkerReply?
         // A worker that died unnoticed: the request never reached it, so it
         // is repeated once on a new connection. Nothing else is repeated.
+        inFlight += 1
+        defer { inFlight -= 1 }
         for attempt in 1 ... 2 {
             let c = try await connected()
+            // Cancelled while the mount was connecting: the request must not
+            // start now (audit B2).
+            if Task.isCancelled { throw RemoteError(.cancelled) }
             guard let root else { throw RemoteError(.serverUnreachable) }
             lastUse = .now
             do {
@@ -293,6 +303,8 @@ public actor MountSession {
     }
 
     private func connected() async throws(RemoteError) -> WorkerConnection {
+        // A closed session belongs to a mount that was removed or changed.
+        guard !closed else { throw RemoteError(.cancelled) }
         if let connection, !connection.isEnded { return connection }
         connection = nil
         if let connecting {
@@ -353,6 +365,12 @@ public actor MountSession {
             c.terminate()
             throw WorkerFailure(.refused, "login directory is not a usable path")
         }
+        // Closed while connecting: nobody would ever end this connection
+        // (audit B6).
+        guard !closed else {
+            c.terminate()
+            throw RemoteError(.cancelled)
+        }
         root = resolved
         connection = c
         log.info("\(name, privacy: .public): connected")
@@ -384,6 +402,8 @@ public actor MountSession {
 
     private func idleExpired() -> Bool {
         guard let connection else { return true }
+        // A running request, such as a long transfer, is use (audit B7).
+        if inFlight > 0 { lastUse = .now }
         if ContinuousClock.now - lastUse > environment.idleTimeout {
             log.info("\(self.mount.name, privacy: .public): idle, closing")
             connection.terminate(WorkerFailure(.connectionLost, "idle"))

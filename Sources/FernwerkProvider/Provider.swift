@@ -31,7 +31,9 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
             db = try ItemDatabase(url: url)
         } catch {
             // A broken database is replaced; anchors of the old one expire.
-            try? FileManager.default.removeItem(at: url)
+            // With its journal: SQLite would replay a leftover one into the
+            // new file (audit C6).
+            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
             db = try! ItemDatabase(url: url)
         }
         super.init()
@@ -151,6 +153,27 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
         guard let manager = NSFileProviderManager(for: domain) else { return }
         manager.signalEnumerator(for: .workingSet) { _ in }
         manager.signalEnumerator(for: Item.identifier(folderID)) { _ in }
+    }
+
+    /// For errors the system should simply try again (header: any error it
+    /// does not know is transient; this is the code it names for that).
+    static var transient: NSError { NSError(domain: NSCocoaErrorDomain, code: NSXPCConnectionReplyInvalid) }
+
+    /// Lists `folderID` again; if it is gone on the server, the folder above
+    /// it, and so on, until one listing works and takes the rest away.
+    func relistUpwards(from folderID: String) async {
+        var id = folderID
+        for _ in 0 ..< 64 {
+            guard let folder = try? db.row(id: id) else { break }
+            do {
+                try await relist(folderID: id, force: true)
+                signal(id)
+                break
+            } catch let e as RemoteError where e.code == .noSuchItem && !folder.path.isEmpty {
+                id = folder.parentID
+            } catch { break }
+        }
+        signalWorkingSet()
     }
 
     func signalWorkingSet() {
@@ -273,9 +296,11 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
                 }
                 try handle.close()
                 // Renamed meanwhile: no row at the old path.
+                // The item returned must be the current one, also after a
+                // rename during the download (audit C11).
                 var updated = row
-                if let now = try db.row(id: row.id), Array(now.path.utf8) == Array(row.path.utf8) {
-                    updated = try db.upsert(path: row.path, parentID: row.parentID, entry: entry)
+                if let now = try db.row(id: row.id) {
+                    updated = try db.upsert(path: now.path, parentID: now.parentID, entry: entry)
                 }
                 progress.completedUnitCount = progress.totalUnitCount
                 done.call(target, item(updated), nil)
@@ -341,6 +366,12 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
                     } else {
                         entry = try await upload(url, to: path, replacing: false, transferID: transferID, progress: progress)
                     }
+                } catch let e as RemoteError where e.code == .stopped && !isFolder {
+                    // Cancelled from the menu: the new file stays on the Mac,
+                    // not synced, until it changes (D25). Only for creating:
+                    // after excludedFromSync the system deletes the item on
+                    // the server, which for a new file does not exist yet.
+                    throw NSFileProviderError(.excludedFromSync)
                 } catch let e as RemoteError where e.code == .exists && mayExist {
                     let existing = try await self.stat(path)
                     guard existing.kind == (isFolder ? .directory : .file) else { throw NSFileProviderError(.filenameCollision) }
@@ -363,8 +394,23 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
     ) -> Progress {
         let progress = Progress(totalUnitCount: 100)
         let done = Completion4(completionHandler)
-        guard var row = try? db.row(id: Item.databaseID(item.itemIdentifier)), !row.path.isEmpty else {
-            done.call(nil, [], false, NSFileProviderError(.noSuchItem))
+        // noSuchItem makes the system delete the local item, with the
+        // changes it wanted to upload. So it is the answer only where nothing
+        // is lost; otherwise a transient error, and the system learns of the
+        // deletion through the working set, where it keeps local changes as
+        // a conflict (audit C1).
+        let found: ItemDatabase.Row?
+        do { found = try db.row(id: Item.databaseID(item.itemIdentifier)) } catch {
+            done.call(nil, [], false, Self.transient)
+            return progress
+        }
+        guard var row = found, !row.path.isEmpty else {
+            if found == nil, changedFields.contains(.contents) {
+                signalWorkingSet()
+                done.call(nil, [], false, Self.transient)
+            } else {
+                done.call(nil, [], false, NSFileProviderError(.noSuchItem))
+            }
             return progress
         }
         let transferID = UUID().uuidString
@@ -377,10 +423,17 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
                 // Rename or move first, then contents (last writer wins, plan 9.7).
                 if changedFields.contains(.filename) || changedFields.contains(.parentItemIdentifier) {
                     guard let parent = try db.row(id: Item.databaseID(newParent)), parent.kind == .directory
-                    else { throw NSFileProviderError(.noSuchItem) }
+                    else { throw NSError.fileProviderErrorForNonExistentItem(withIdentifier: newParent) }
                     guard case .success = NamePolicy.check(newName, isDirectory: row.kind == .directory),
                         !Self.isTemporaryName(newName)
-                    else { throw NSFileProviderError(.excludedFromSync) }
+                    else {
+                        // Refused by answering with the server's name, which
+                        // the system puts back on disk. Not excludedFromSync:
+                        // after it the system deletes the item on the server.
+                        guard !changedFields.contains(.contents) else { throw NSFileProviderError(.cannotSynchronize) }
+                        done.call(self.item(row), [], false, nil)
+                        return
+                    }
                     let newPath = ItemDatabase.join(parent.path, newName)
                     if Array(newPath.utf8) != Array(row.path.utf8) {
                         let from = row.path
@@ -400,6 +453,12 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
                 }
                 // Tags, Finder info, dates and xattrs are not stored: acknowledged and dropped.
                 done.call(self.item(row), [], false, nil)
+            } catch let e as RemoteError where e.code == .noSuchItem && changedFields.contains(.contents) {
+                // The file or a folder above it is gone or renamed on the
+                // server. Listed again from where the server still agrees.
+                log.notice("\(self.mount, privacy: .public): modify: path gone, listing again")
+                await relistUpwards(from: row.parentID)
+                done.call(nil, [], false, Self.transient)
             } catch {
                 done.call(nil, [], false, fileProviderError(error))
             }
@@ -414,7 +473,14 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
     ) -> Progress {
         let done = Completion1(completionHandler)
         let id = Item.databaseID(identifier)
-        guard let found = try? db.row(id: id) else {
+        let lookup: ItemDatabase.Row?
+        do { lookup = try db.row(id: id) } catch {
+            // Not "unknown": the item would stay on the server and never be
+            // shown again (audit C7).
+            done.call(Self.transient)
+            return Progress()
+        }
+        guard let found = lookup else {
             done.call(nil)  // not found counts as success
             return Progress()
         }
@@ -446,6 +512,15 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
             signal(found.parentID)
             return Progress()
         }
+        // The header of deleteItem: without the recursive option a folder
+        // that is not empty must be refused (audit C4).
+        if row.kind == .directory, !options.contains(.recursive), !below.isEmpty {
+            log.notice("delete refused: folder not empty and not recursive")
+            try? db.touch(id: id)
+            done.call(rejectedDeletion(id))
+            signal(found.parentID)
+            return Progress()
+        }
         Task {
             do {
                 var known: [String: WorkerVersion]?
@@ -465,7 +540,9 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
             } catch let e as RemoteError where e.code == .noSuchItem {
                 try? db.remove(id: row.id)
                 done.call(nil)
-            } catch let e as RemoteError where e.code == .refused {
+            } catch let e as RemoteError where [.refused, .permissionDenied, .deletionRejected].contains(e.code) {
+                // Also when the server refused part of a folder: what was
+                // deleted before that is gone and must not stay listed.
                 // Changed on the server or unknown children: refused (V4). The
                 // item and what is now in it are listed again and reported as
                 // updated, so the system puts them back.
@@ -474,7 +551,7 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
                 try? db.touch(id: row.id)
                 done.call(rejectedDeletion(row.id))
                 signal(row.parentID)
-            } catch let e as RemoteError where [.readOnly, .permissionDenied, .deletionRejected].contains(e.code) {
+            } catch let e as RemoteError where e.code == .readOnly {
                 done.call(rejectedDeletion(row.id))
             } catch {
                 done.call(fileProviderError(error))
@@ -550,14 +627,16 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
         switch e.code {
         case .noSuchItem: return NSFileProviderError(.noSuchItem)
         case .permissionDenied, .readOnly: return NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError)
-        case .cancelled: return CocoaError(.userCancelled)
+        case .cancelled, .stopped: return CocoaError(.userCancelled)
         case .serverUnreachable: return NSFileProviderError(.serverUnreachable)
         case .notAuthenticated: return NSFileProviderError(.notAuthenticated)
         case .insufficientQuota: return NSFileProviderError(.insufficientQuota)
         case .exists: return NSFileProviderError(.filenameCollision)
         case .deletionRejected: return NSFileProviderError(.deletionRejected)
         case .refused: return NSFileProviderError(.cannotSynchronize)
-        case .invalidPath: return NSFileProviderError(.excludedFromSync)
+        // Not excludedFromSync: for an existing item the system would then
+        // delete it on the server (header of NSFileProviderErrorExcludedFromSync).
+        case .invalidPath: return NSFileProviderError(.cannotSynchronize)
         case .unknownMount, .pendingReload: return NSFileProviderError(.providerNotFound)
         case .failed: return NSFileProviderError(.cannotSynchronize)
         }

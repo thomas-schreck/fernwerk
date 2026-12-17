@@ -384,7 +384,9 @@ extension WorkerReply {
             w.u32(uid)
         case .failure(let f):
             w.u8(f.code.rawValue)
-            w.string(String(f.message.prefix(WorkerProtocol.maxMessage / 4)))
+            // In bytes, as the receiver counts; 4 spare for a sequence cut
+            // in the middle, which becomes U+FFFD (audit A8).
+            w.string(String(decoding: f.message.utf8.prefix(WorkerProtocol.maxMessage - 4), as: UTF8.self))
         }
         return w.bytes
     }

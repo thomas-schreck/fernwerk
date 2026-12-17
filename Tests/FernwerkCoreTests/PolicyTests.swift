@@ -181,3 +181,19 @@ import Testing
         #expect(SSHEffectiveConfig(sshGOutput: viaHostName).summary == "alice@192.0.2.10:22")
     }
 }
+
+extension SymlinkPolicyTests {
+    /// "/" after a prepend character is one Swift character; split by
+    /// characters, "docs\u{0600}/.." stayed one component and the local
+    /// link left the mount through a second link "docs\u{0600}" -> "."
+    /// (audit A1).
+    @Test func splitsAtBytesNotCharacters() {
+        let root = "/home/u/mnt"
+        #expect(SymlinkPolicy.localTarget("\(root)/docs\u{0600}/../Other/x", linkParent: [], root: root) == "Other/x")
+        #expect(SymlinkPolicy.localTarget("\(root)/docs\u{0600}/../../x", linkParent: [], root: root) == nil)
+        #expect(SymlinkPolicy.localTarget("docs\u{0600}/../../x", linkParent: [], root: root) == nil)
+        #expect(SymlinkPolicy.localTarget("\(root)/a\u{1B}b", linkParent: [], root: root) == nil)
+        #expect(PathPolicy.split("a\u{0600}/..", omittingEmpty: false) == ["a\u{0600}", ".."])
+        #expect(throws: PathPolicy.Rejection.dotComponent) { try PathPolicy.components(of: "a\u{0600}/..") }
+    }
+}

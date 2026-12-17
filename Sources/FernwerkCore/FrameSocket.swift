@@ -81,7 +81,10 @@ public final class FrameSocket: @unchecked Sendable {
     /// are closed in that case.
     public func receive() throws -> (frame: [UInt8], descriptor: Int32?)? {
         var buffer = [UInt8](repeating: 0, count: WorkerProtocol.maxFrame + 1)
-        let space = Int(Self.cmsgSpace(MemoryLayout<Int32>.size * 4))
+        // Room for every descriptor the kernel lets one datagram carry: what
+        // does not fit is installed in this process all the same, but its
+        // number is cut off and it could never be closed (audit A6).
+        let space = Int(Self.cmsgSpace(MemoryLayout<Int32>.size * 1024))
         var control = [UInt8](repeating: 0, count: space)
         var flags: Int32 = 0
         var controlLength = 0
@@ -124,10 +127,12 @@ public final class FrameSocket: @unchecked Sendable {
                 let c = raw.loadUnaligned(fromByteOffset: offset, as: cmsghdr.self)
                 return (Int(c.cmsg_len), c.cmsg_level, c.cmsg_type)
             }
-            guard len >= header, offset + len <= length else { break }
+            guard len >= header else { break }
+            // A cut-off message still names the descriptors that fit.
+            let end = min(offset + len, length)
             if level == SOL_SOCKET && type == SCM_RIGHTS {
                 var p = offset + cmsgDataOffset
-                while p + 4 <= offset + len {
+                while p + 4 <= end {
                     out.append(control.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: p, as: Int32.self) })
                     p += 4
                 }

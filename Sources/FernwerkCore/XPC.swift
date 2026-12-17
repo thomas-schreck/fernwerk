@@ -59,6 +59,11 @@ public enum XPCNames {
     func reload(reply: @escaping @Sendable (Data?, Data?) -> Void)
     func refresh(_ mount: String?, reply: @escaping @Sendable (Data?, Data?) -> Void)
     func doctor(_ mount: String?, reply: @escaping @Sendable (Data?, Data?) -> Void)
+    /// Cancels the transfer with this token, or every transfer for nil;
+    /// replies with the number cancelled.
+    func cancelTransfer(_ token: String?, reply: @escaping @Sendable (Data?, Data?) -> Void)
+    /// Disconnects (paused true) or reconnects a mount's domain.
+    func pause(_ mount: String, paused: Bool, reply: @escaping @Sendable (Data?, Data?) -> Void)
 }
 
 // MARK: Requests
@@ -152,6 +157,8 @@ public struct MountStatus: Codable, Sendable, Equatable {
     public var state: String
     public var lastError: String?
     public var sshMessage: String?
+    /// Disconnected from the Finder with "Pause syncing" (D25).
+    public var paused = false
 
     public init(
         name: String, label: String, host: String, effective: String?, path: String?, readOnly: Bool,
@@ -171,6 +178,11 @@ public struct MountStatus: Codable, Sendable, Equatable {
 }
 
 public struct TransferStatus: Codable, Sendable, Equatable {
+    /// Random per transfer, set by the daemon; names it for cancelTransfer.
+    public var token: String = ""
+    /// False for an upload that replaces a file: stopping it would make the
+    /// system delete the file on the server (excludedFromSync, D25).
+    public var cancellable = true
     public var mount: String
     public var name: String
     public var upload: Bool

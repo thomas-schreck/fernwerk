@@ -447,3 +447,140 @@ Owner decision (2026-12-16): A2 to A6, A8, A10 to A12 of
   "ssh://"; at 16 and 32 points (up to 64 pixels) "~/", because the longer
   text is unreadable there. `make icon` renders it from
   Resources/icon/logo.swift; AppIcon.icns is committed.
+
+## D25 — Cancelling and pausing transfers (2026-12-17)
+
+- Finder copies into a File Provider folder end at once; the upload runs
+  later in the background, and the Finder offers no cancel for it.
+  Deleting the file did not cancel the upload either: the system uploaded
+  all 2 GiB (about 10 minutes to a home server) and deleted the file afterwards.
+  The big providers have no cancel either: Microsoft tells OneDrive users
+  on the Mac to delete or move the file or to pause syncing; iCloud users
+  turn iCloud Drive off.
+- "Cancel transfer" (menu, `fernwerk cancel <id>|--all`): the daemon gives
+  every transfer a random token; the control service (signed app and CLI)
+  cancels by token and marks the transfer stopped. The extension answers a
+  stopped create with `excludedFromSync`: the upload ends for good, the
+  file stays on the Mac, not synced, until its metadata changes (header of
+  NSFileProviderErrorExcludedFromSync). A first version answered
+  `userCancelled`, and the system restarted the upload at once.
+- Never for an upload that replaces a file: after `excludedFromSync` the
+  system issues `deleteItem` for the item, which for an existing file
+  would delete it on the server. Such transfers are not cancellable
+  (`TransferStatus.cancellable`, refused by the daemon, no menu entry).
+- Found on the way, fixed: renaming an existing item to a refused name
+  answered `excludedFromSync`, and `invalidPath` was mapped to it for
+  every call, with the same deleting consequence. Now a refused rename is
+  answered with the server's name (the system renames it back) and
+  `invalidPath` maps to `cannotSynchronize`; `excludedFromSync` is used
+  only by `createItem`.
+- "Pause syncing" (menu per mount, `fernwerk pause|resume <name>`):
+  `NSFileProviderManager.disconnect` (not temporary, the Finder shows the
+  reason) and `reconnect`; the mount's running transfers are cancelled as
+  the system would, so they restart after resuming. Status shows paused
+  from `NSFileProviderDomain.isDisconnected`.
+- Reports of other providers say the system re-sends `createItem` for
+  excluded items when the extension restarts (Tide #120); harmless here,
+  the user cancels again or deletes the file.
+- Live tests on a home server: cancel of a new 1 GiB file → no new upload within
+  60 s, file local only, not on the server, no temporary file; pause
+  during a 50 MiB upload → transfer gone, status paused, nothing for 20 s;
+  resume → upload restarted and completed with the full size; renaming the
+  synced file to a name with a control character → renamed back locally,
+  file unchanged on the server. Test files removed.
+
+## D26 — Security audit before v0.1 (2026-12-17)
+
+Four independent reviewers, read-only, one per trust boundary (A: SFTP
+parsing and worker, B: daemon and XPC, C: File Provider extension and item
+database, D: app, CLI, build, release). Every finding was checked at the
+code before a change. Nothing critical. Fixed, each with a test where one
+is possible:
+
+- **A1 (high) symlink target left the mount.** `SymlinkPolicy` split the
+  target with `String.split`, by characters: a "/" after a Unicode prepend
+  character (U+0600 and others) does not separate, so `x<U+0600>/..` stayed
+  one component, and the absolute branch checked no names at all. With a
+  second link `x<U+0600>` → `.` the local link resolved outside the domain
+  folder, anywhere under `~/Library/CloudStorage`. Now split at the byte
+  0x2F (`PathPolicy.split`), also in `PathPolicy.components`, and every
+  component of an absolute target is checked by `NamePolicy`. The same
+  mistake in `ItemDatabase.move` (C2: descendants of a renamed folder lost
+  their slash, so later uploads and deletes went to a wrong path) and in
+  `RemoveTree.isPlainName` (A10). Rule: paths are split and measured in
+  bytes or scalars, never in characters.
+- **A2 (high) sizes from the server.** A size of 2^63 or more crashed the
+  extension (trapping `Int64(...)`), and one extension process serves all
+  mounts. The daemon now hides such entries and ends a session whose worker
+  reports impossible progress.
+- **A3 double CLOSE.** After a successful CLOSE a failing rename closed the
+  handle again; OpenSSH reuses handle numbers at once, so that closed the
+  handle of another transfer, whose writes then went into a third file. A
+  handle is now closed exactly once.
+- **A4, A5 listings.** Frames are cut by size as well as by number and go
+  out while the links are read: a folder with many long links no longer
+  ends the worker ("frame too large") or runs into the 45 s watchdog.
+- **A6 descriptors.** A datagram with more descriptors than the control
+  buffer held left them open in the daemon (256 are its limit). The buffer
+  now takes all a datagram can carry, and all are closed.
+- **A8** error messages are cut in bytes, as the receiver counts.
+- **B1 transfer table.** A transfer is entered before its task starts; a
+  second request with the same id never runs and cannot remove the first
+  one's entry (which made it invisible and impossible to cancel or pause).
+  Mount names in the table are valid names only.
+- **B2** a cancel that arrives while the mount is still connecting is no
+  longer lost (the upload ran to the end before).
+- **B4** the files listener's role is set before it accepts connections.
+- **B5** `activated.json` is filtered by the name and alias rules (a key
+  such as `../x` reached `removeItem` paths).
+- **B6, B7** a closed session stays closed and ends a connection that
+  finishes later; a running request keeps the session from the idle close
+  (transfers over 10 minutes were cut off).
+- **B8** a failing `ssh -G` no longer removes domains and databases; only
+  an alias that is positively not defined deactivates a mount.
+- **B12** `Spawn` copies its sources above the target numbers first.
+- **C1 modifyItem and noSuchItem.** The header says the system then deletes
+  the local item. With changed contents the extension now lists the folder
+  again and answers with a transient error, so the deletion reaches the
+  system through the working set, where local changes survive as a
+  conflict. Not yet confirmed live.
+- **C3** a listing is not applied if the folder's path changed since it
+  was requested.
+- **C4** deleteItem refuses a folder that is not empty unless the system
+  passed the recursive option (header of deleteItem). Not yet confirmed
+  live.
+- **C6, C7, C11** busy timeout for the database and its journal removed
+  with it; a database error in deleteItem is no longer "unknown item"; an
+  item fetched during a rename is returned in its current state.
+- **D1, D3, D5 Sparkle.** `SUSignedFeedFailureExpirationInterval` 0 (an
+  unsigned feed was accepted after 20 days of failures, and an update on
+  its code signature alone), `SURequireFeedBundleIdentifier` with the
+  identifier in the appcast (the EdDSA key is shared with the siblings),
+  `SUAllowsAutomaticUpdates` false. SECURITY.md claimed that an update
+  must carry the team's Developer ID signature; Sparkle does not enforce
+  that, and the text now says so.
+- **D2, D4 CLI.** The tool finds itself with `proc_pidpath`, not argv[0]
+  (which resolved against the working directory); `open` takes only a real
+  folder that is no package.
+- **D6, D8 release.** `make dist UPDATES=1` needs a clean tree at the tag
+  `v<version>`; the commit in the bundle is marked `-dirty` otherwise;
+  `make app` removes packed artifacts of earlier builds; `appcast.sh`
+  checks the key against `SUPublicEDKey` and verifies the signed feed.
+
+Left for the owner (not changed):
+
+- B3: activation binds the alias name, not where it points; a changed
+  `HostName` in the ssh config takes effect without a reload.
+- B9, B10: `LogLevel` is not pinned (a server banner can look like a
+  message of the local ssh); the jump host of a ProxyJump reads the normal
+  config, so a `ControlMaster auto` there creates a socket. Both from the
+  documentation, not tested.
+- C5: `.failed` and `.refused` become `cannotSynchronize`, which is final
+  for create and modify until the file changes; transient would mean
+  uploading again and again.
+- D7: lab host names, the user name and an internal address in tests and
+  docs, before the repository is published.
+- D1: whether the EdDSA key stays shared between the three apps.
+- Low, open: C8, C9 (paging of changes and of enumeration), C10
+  (`mayAlreadyExist` without contents), C12, A7 (no upper bound for a
+  download), A9 (more invisible characters), B11 (limits per connection).

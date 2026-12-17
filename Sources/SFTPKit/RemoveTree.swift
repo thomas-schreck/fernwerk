@@ -65,6 +65,6 @@ extension SFTPClient {
 
     /// The minimum a name must satisfy before SFTPKit builds a path from it.
     static func isPlainName(_ name: String) -> Bool {
-        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
+        !name.isEmpty && name != "." && name != ".." && !name.utf8.contains(0x2F) && !name.utf8.contains(0)
     }
 }

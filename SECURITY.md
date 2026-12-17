@@ -51,17 +51,23 @@ credentials and no host keys.
 
 The app updates itself with [Sparkle](https://sparkle-project.org), as
 hexwerk and lesewerk do. It reads the appcast of the latest GitHub release
-and installs an update only after asking. Appcast and update are signed with
-an EdDSA key whose public half is in `Info.plist`; the app refuses an
-unsigned appcast (`SURequireSignedFeed`) and checks the update before
-unpacking it (`SUVerifyUpdateBeforeExtraction`). The update must also carry
-the Developer ID signature of Team `BZ2FAUGS9B`. Sparkle runs only in the
-menu bar app; the daemon, the SFTP workers and the File Provider extension
-have no part in it. Only release builds check for updates.
+and installs an update only after asking (automatic installation is off).
+Appcast and update are signed with an EdDSA key whose public half is in
+`Info.plist`. The app never accepts an unsigned appcast
+(`SURequireSignedFeed` with `SUSignedFeedFailureExpirationInterval` 0; the
+same setting ends Sparkle's fallback of accepting an update on its code
+signature alone), the appcast must name this app
+(`SURequireFeedBundleIdentifier`), and the update is checked before it is
+unpacked (`SUVerifyUpdateBeforeExtraction`). Sparkle runs only in the menu
+bar app; the daemon, the SFTP workers and the File Provider extension have
+no part in it. Only release builds check for updates.
 
-Accepted: whoever holds both the EdDSA key and the Developer ID key can
-ship an update to every installation. The EdDSA key is shared with hexwerk
-and lesewerk, so a leak affects all three.
+Accepted: **the EdDSA key alone decides what is an update.** Sparkle checks
+that the new bundle's code signature is valid, not that it is the Developer
+ID of Team `BZ2FAUGS9B`. Whoever holds the EdDSA key and can change the
+appcast (the GitHub releases) can ship any validly signed app to every
+installation. The key is shared with hexwerk and lesewerk, so a leak
+affects all three.
 
 ## Residual risks
 

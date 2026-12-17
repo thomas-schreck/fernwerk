@@ -64,6 +64,7 @@ final class MenuController: NSObject, NSMenuDelegate {
             }
             line(m.effective ?? m.host)
             if m.activation != .active { line(L("Pending: run Reload config.")) }
+            if m.paused { line(L("Syncing is paused.")) }
             if let e = m.lastError { line(e) }
             if let x = m.sshMessage { line(x) }
             for (title, action) in [
@@ -76,6 +77,12 @@ final class MenuController: NSObject, NSMenuDelegate {
                 i.isEnabled = m.activation == .active || action == #selector(runDoctor(_:))
                 sub.addItem(i)
             }
+            let pause = NSMenuItem(
+                title: m.paused ? L("Resume syncing") : L("Pause syncing"), action: #selector(togglePause(_:)), keyEquivalent: "")
+            pause.target = self
+            pause.representedObject = (m.name, !m.paused)
+            pause.isEnabled = m.activation == .active
+            sub.addItem(pause)
             entry.submenu = sub
             entry.isEnabled = true
         }
@@ -83,7 +90,15 @@ final class MenuController: NSObject, NSMenuDelegate {
             menu.addItem(.separator())
             for t in s.transfers {
                 let percent = t.total > 0 ? Int(Double(t.done) / Double(t.total) * 100) : 0
-                add("\(t.upload ? "↑" : "↓") \(DisplayPolicy.sanitize(t.name)) \(percent) %")
+                let entry = add("\(t.upload ? "↑" : "↓") \(DisplayPolicy.sanitize(t.name)) \(percent) %")
+                guard t.cancellable else { continue }
+                let sub = NSMenu()
+                let cancel = NSMenuItem(title: L("Cancel transfer"), action: #selector(cancelTransfer(_:)), keyEquivalent: "")
+                cancel.target = self
+                cancel.representedObject = t.token
+                sub.addItem(cancel)
+                entry.submenu = sub
+                entry.isEnabled = true
             }
         }
     }
@@ -112,6 +127,7 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     private func dot(_ m: MountStatus) -> String {
         if m.lastError != nil { return "🔴" }
+        if m.paused { return "⏸" }
         switch m.state {
         case "connected": return "🟢"
         case "connecting": return "🟡"
@@ -146,6 +162,11 @@ final class MenuController: NSObject, NSMenuDelegate {
         ) { c, r in c.reload(reply: r) }
     }
 
+    @objc private func togglePause(_ sender: NSMenuItem) {
+        guard let (name, paused) = sender.representedObject as? (String, Bool) else { return }
+        run(Bool.self, { p in L(p ? "%@ paused." : "%@ resumed.", name) }) { c, r in c.pause(name, paused: paused, reply: r) }
+    }
+
     @objc private func refresh(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String else { return }
         run([String].self, { _ in L("Refreshing %@.", name) }) { c, r in c.refresh(name, reply: r) }
@@ -172,6 +193,13 @@ final class MenuController: NSObject, NSMenuDelegate {
     @objc private func quit() { NSApplication.shared.terminate(nil) }
 
     @objc private func about() { About.show() }
+
+    /// Stops the transfer; an upload leaves no file on the server, and a new
+    /// file stays on the Mac, not synced, until it changes (D25).
+    @objc private func cancelTransfer(_ sender: NSMenuItem) {
+        guard let token = sender.representedObject as? String else { return }
+        _ = try? client.call(Int.self, timeout: 2) { c, r in c.cancelTransfer(token, reply: r) }
+    }
 
     @objc private func checkForUpdates() {
         NSApp.activate()

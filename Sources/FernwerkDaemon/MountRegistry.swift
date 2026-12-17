@@ -10,6 +10,9 @@ public protocol DomainManaging: Sendable {
     func signal(_ name: String) async
     /// nil if unknown; false if the user disabled the extension.
     func isEnabled(_ name: String) async -> Bool?
+    /// "Pause syncing": disconnects the domain, or reconnects it.
+    func setPaused(_ name: String, _ paused: Bool) async throws
+    func isPaused(_ name: String) async -> Bool
 }
 
 /// Config and activation (plan 5, D14). A mount is active when its name and
@@ -21,6 +24,8 @@ public actor MountRegistry {
         public var mount: Mount
         public var effective: SSHEffectiveConfig?
         public var aliasError: String?
+        /// `ssh -G` itself failed; the alias was not judged.
+        public var sshFailed = false
     }
 
     let settingsFile: URL
@@ -87,6 +92,7 @@ public actor MountRegistry {
                 }
             } else {
                 e.aliasError = L("ssh -G failed for this alias.")
+                e.sshFailed = true
             }
             newEntries[m.name] = e
         }
@@ -103,8 +109,11 @@ public actor MountRegistry {
                 activatedNow.append(name)
             }
         }
-        // An alias that no longer passes the check stays configured but inactive.
-        for (name, e) in newEntries where e.aliasError != nil && activated[name] != nil {
+        // An alias that no longer passes the check stays configured but
+        // inactive. A failed `ssh -G` (a typo anywhere in the ssh config, a
+        // timeout) says nothing about the alias: the mount is unusable until
+        // it works again, but keeps its activation and its domain (audit B8).
+        for (name, e) in newEntries where e.aliasError != nil && !e.sshFailed && activated[name] != nil {
             activated[name] = nil
             removed.append(name)
         }
@@ -168,12 +177,13 @@ public actor MountRegistry {
                 if let err = await s.lastError { lastError = err.description }
                 ssh = await s.lastStderr.last.map(SSHStderr.display)
             }
-            out.append(
-                MountStatus(
-                    name: name, label: DisplayPolicy.sanitize(e.mount.displayName), host: e.mount.host,
-                    effective: e.effective?.summary, path: e.mount.path, readOnly: e.mount.readOnly,
-                    activation: active ? .active : .pendingReload, state: state,
-                    lastError: lastError.map { DisplayPolicy.sanitize($0) }, sshMessage: ssh))
+            var status = MountStatus(
+                name: name, label: DisplayPolicy.sanitize(e.mount.displayName), host: e.mount.host,
+                effective: e.effective?.summary, path: e.mount.path, readOnly: e.mount.readOnly,
+                activation: active ? .active : .pendingReload, state: state,
+                lastError: lastError.map { DisplayPolicy.sanitize($0) }, sshMessage: ssh)
+            status.paused = active ? await domains.isPaused(name) : false
+            out.append(status)
         }
         return out
     }
@@ -236,7 +246,8 @@ public actor MountRegistry {
         guard let data = try? Data(contentsOf: activatedFile(dir)), data.count < 64 * 1024,
             let map = try? JSONDecoder().decode([String: String].self, from: data)
         else { return [:] }
-        return map
+        // Names become file names and aliases ssh arguments (audit B5).
+        return map.filter { ConfigParser.isValidName($0.key) && SSHCommand.isValidAlias($0.value) }
     }
 
     private func saveActivated() {

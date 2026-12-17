@@ -57,6 +57,22 @@ struct FileProviderDomains: DomainManaging {
         }
         return d.userEnabled
     }
+
+    func setPaused(_ name: String, _ paused: Bool) async throws {
+        guard let d = try await NSFileProviderManager.domains().first(where: { $0.identifier.rawValue == name }),
+            let m = NSFileProviderManager(for: d)
+        else { throw RemoteError(.unknownMount) }
+        if paused {
+            // Shown by the Finder; not temporary, so it lasts until "Resume".
+            try await m.disconnect(reason: L("Paused in Fernwerk"), options: [])
+        } else {
+            try await m.reconnect()
+        }
+    }
+
+    func isPaused(_ name: String) async -> Bool {
+        (try? await NSFileProviderManager.domains().first(where: { $0.identifier.rawValue == name }))??.isDisconnected ?? false
+    }
 }
 
 let log = Logger(subsystem: "de.schreck-thomas.fernwerk", category: "daemon")

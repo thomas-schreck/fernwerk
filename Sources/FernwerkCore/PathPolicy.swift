@@ -20,8 +20,8 @@ public enum PathPolicy {
     public static func components(of path: String) throws(Rejection) -> [String] {
         if path.utf8.count > maxPathBytes { throw .tooLong }
         if path.isEmpty { return [] }
-        if path.hasPrefix("/") { throw .absolute }
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        if path.utf8.first == 0x2F { throw .absolute }
+        let parts = split(path, omittingEmpty: false)
         for p in parts {
             if p.isEmpty { throw .emptyComponent }
             if p == "." || p == ".." { throw .dotComponent }
@@ -36,10 +36,18 @@ public enum PathPolicy {
     /// slash, every component a valid name.
     public static func validateRoot(_ root: String) throws(Rejection) -> String {
         if root.utf8.count > maxPathBytes { throw .tooLong }
-        guard root.hasPrefix("/") else { throw .notAbsolute }
+        guard root.utf8.first == 0x2F else { throw .notAbsolute }
         if root == "/" { return root }
         _ = try components(of: String(root.dropFirst()))
         return root
+    }
+
+    /// Splits at the byte "/", as the server and the kernel do. Not
+    /// `String.split`: that works on characters, and a "/" after a Unicode
+    /// prepend character (U+0600 and others) is part of that character and
+    /// would not separate (audit A1).
+    public static func split(_ path: String, omittingEmpty: Bool) -> [String] {
+        path.utf8.split(separator: 0x2F, omittingEmptySubsequences: omittingEmpty).map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// Server path of a validated relative path below a validated root.

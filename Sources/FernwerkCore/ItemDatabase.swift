@@ -59,6 +59,10 @@ public final class ItemDatabase: @unchecked Sendable {
     public init(url: URL) throws {
         guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK
         else { throw Failure.sqlite("open") }
+        // Another instance of the extension may hold the write lock for a
+        // moment; without this the open fails at once and the caller takes
+        // the database for broken (audit C6).
+        sqlite3_busy_timeout(db, 5000)
         try exec("PRAGMA journal_mode=WAL")
         try exec("PRAGMA foreign_keys=OFF")
         try exec(
@@ -221,6 +225,11 @@ public final class ItemDatabase: @unchecked Sendable {
                 if let expectedTree {
                     let tree = try query("SELECT tree FROM items WHERE id = ?", [.text(folder.id)], { $0.int(0) }).first
                     guard tree == expectedTree else { throw Failure.staleListing }
+                    // The folder or one above it renamed since: the listing
+                    // is of the old path, and new entries would get paths
+                    // below it (audit C3). A rename does not count in `tree`.
+                    let path = try query("SELECT path FROM items WHERE id = ?", [.text(folder.id)], { $0.text(0) ?? "" }).first
+                    guard let path, Array(path.utf8) == Array(folder.path.utf8) else { throw Failure.staleListing }
                 }
                 let current = try query(
                     "SELECT \(Self.columns) FROM items WHERE parent_id = ? AND id != ?", [.text(folder.id), .text(Self.rootID)],
@@ -344,7 +353,10 @@ public final class ItemDatabase: @unchecked Sendable {
                 if r.parentID != parentID { try logChange(id: id, parentID: r.parentID, kind: 2) }
                 try logChange(id: id, parentID: parentID, kind: 1)
                 for d in descendants {
-                    let suffix = String(d.path.dropFirst(r.path.count))
+                    // By scalars, not characters: a "/" after a prepend
+                    // character (U+0600 and others) is no character of its
+                    // own and would be dropped with the prefix (audit C2).
+                    let suffix = String(String.UnicodeScalarView(d.path.unicodeScalars.dropFirst(r.path.unicodeScalars.count)))
                     try run("UPDATE items SET path = ? WHERE id = ?", [.text(newPath + suffix), .text(d.id)])
                     try logChange(id: d.id, parentID: d.parentID, kind: 1)
                 }

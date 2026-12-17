@@ -10,7 +10,10 @@ struct Fernwerk: ParsableCommand {
         commandName: "fernwerk",
         abstract: "Remote folders over SFTP in the Finder.",
         version: Version.appVersion,
-        subcommands: [Status.self, Reload.self, Refresh.self, Doctor.self, Open.self, Log.self, Version.self, InstallCLI.self])
+        subcommands: [
+            Status.self, Reload.self, Refresh.self, Doctor.self, Cancel.self, Pause.self, Resume.self, Open.self, Log.self, Version.self,
+            InstallCLI.self,
+        ])
 
     /// ArgumentParser exits 64 on usage errors; the plan says 2.
     static func main() {
@@ -66,13 +69,15 @@ struct Status: ParsableCommand {
             var line = "\(m.name)  \(m.label)  \(m.effective ?? m.host)\(m.path.map { ":" + $0 } ?? "")"
             line += "  " + (m.activation == .active ? m.state : L("pending: reload to activate"))
             if m.readOnly { line += "  " + L("read-only") }
+            if m.paused { line += "  " + L("paused") }
             print(line)
             if let e = m.lastError { print("  " + L("error: %@", e)) }
             if let ssh = m.sshMessage { print("  ssh: " + ssh) }
         }
         for t in s.transfers {
             let pct = t.total > 0 ? Int(Double(t.done) / Double(t.total) * 100) : 0
-            print("\(t.upload ? "↑" : "↓") \(t.mount)  \(t.name)  \(pct)%")
+            let id = t.cancellable ? String(t.token.prefix(8)).lowercased() : "--------"
+            print("\(t.upload ? "↑" : "↓") \(id)  \(t.mount)  \(t.name)  \(pct)%")
         }
     }
 }
@@ -96,6 +101,51 @@ struct Refresh: ParsableCommand {
     func run() {
         let names = control([String].self) { c, r in c.refresh(mount, reply: r) }
         for n in names { print(L("refreshing: %@", n)) }
+    }
+}
+
+struct Cancel: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Cancel a transfer (id from `fernwerk status`), or all with --all.",
+        discussion: "A new file stays on the Mac, not synced, until it changes. Uploads that replace a file cannot be cancelled.")
+    @Argument(help: "The transfer's id or its start.") var id: String?
+    @Flag(help: "Cancel every transfer.") var all = false
+
+    func validate() throws {
+        guard all != (id != nil) else { throw ValidationError(L("Give a transfer id or --all.")) }
+    }
+
+    func run() {
+        var token: String?
+        if let id {
+            let matches = control(DaemonStatus.self) { c, r in c.status(reply: r) }.transfers
+                .filter { $0.cancellable && $0.token.lowercased().hasPrefix(id.lowercased()) }
+            guard matches.count == 1 else { fail(matches.isEmpty ? L("no such transfer") : L("id is not unique")) }
+            token = matches[0].token
+        }
+        let n = control(Int.self) { c, r in c.cancelTransfer(token, reply: r) }
+        print(L("cancelled: %ld", n))
+    }
+}
+
+struct Pause: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Pause syncing a mount: stops its transfers until `fernwerk resume`.")
+    @Argument(help: "Mount name.") var mount: String
+
+    func run() {
+        _ = control(Bool.self) { c, r in c.pause(mount, paused: true, reply: r) }
+        print(L("%@ paused.", mount))
+    }
+}
+
+struct Resume: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Resume syncing a paused mount.")
+    @Argument(help: "Mount name.") var mount: String
+
+    func run() {
+        _ = control(Bool.self) { c, r in c.pause(mount, paused: false, reply: r) }
+        print(L("%@ resumed.", mount))
     }
 }
 
@@ -141,7 +191,16 @@ struct Open: ParsableCommand {
             let n = getxattr(path, "com.apple.file-provider-domain-id", &buffer, buffer.count, 0, XATTR_NOFOLLOW)
             return n > 0 ? Array(buffer.prefix(n)) : []
         }
-        guard let folder = folders.first(where: { domainID($0) == wanted }) else {
+        // Only a real folder that is no package: the attribute can be set on
+        // anything by any process of the user, and `open` would start an
+        // application, a .command file or follow a symlink (audit D4).
+        func isPlainFolder(_ folder: String) -> Bool {
+            let url = base.appendingPathComponent(folder)
+            var st = stat()
+            guard lstat(url.path, &st) == 0, st.st_mode & S_IFMT == S_IFDIR, url.pathExtension.isEmpty else { return false }
+            return (try? url.resourceValues(forKeys: [.isPackageKey]).isPackage) == false
+        }
+        guard let folder = folders.sorted().first(where: { domainID($0) == wanted && isPlainFolder($0) }) else {
             fail(L("The mount %@ is not in the Finder yet.", m.name))
         }
         let p = Process()
@@ -169,12 +228,21 @@ struct Log: ParsableCommand {
 struct Version: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Show the versions of Fernwerk and fernwerkd.")
 
+    /// Where this tool really is, from the kernel. Not argv[0]: started
+    /// through PATH that is just "fernwerk", which resolves against the
+    /// working directory (audit D2).
+    static var executable: URL? {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        guard proc_pidpath(getpid(), &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath()
+    }
+
     /// The CLI lives in Fernwerk.app/Contents/Helpers; the version is the app's.
     static var appVersion: String {
-        let exe = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        guard let exe = executable, exe.path.hasSuffix("/Contents/Helpers/fernwerk") else { return "dev" }
         let plist = exe.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
         let info = NSDictionary(contentsOf: plist)
-        return info?["CFBundleShortVersionString"] as? String ?? "dev"
+        return DisplayPolicy.sanitize(info?["CFBundleShortVersionString"] as? String ?? "dev")
     }
 
     func run() {
@@ -188,7 +256,9 @@ struct InstallCLI: ParsableCommand {
         commandName: "install-cli", abstract: "Link this tool into ~/.local/bin.")
 
     func run() throws {
-        let me = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        guard let me = Version.executable, me.path.hasSuffix("/Contents/Helpers/fernwerk") else {
+            fail(L("install-cli works only from inside Fernwerk.app."))
+        }
         let bin = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let link = bin.appendingPathComponent("fernwerk")

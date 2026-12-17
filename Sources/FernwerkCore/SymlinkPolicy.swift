@@ -20,12 +20,16 @@ public enum SymlinkPolicy {
 
         // Resolve to mount-relative components, lexically.
         var resolved: [String]
-        var parts = target.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        if target.hasPrefix("/") {
-            let rootParts = root == "/" ? [] : root.split(separator: "/").map(String.init)
+        var parts = PathPolicy.split(target, omittingEmpty: true)
+        if target.utf8.first == 0x2F {
+            let rootParts = root == "/" ? [] : PathPolicy.split(root, omittingEmpty: true)
             guard let absolute = normalizeAbsolute(parts) else { return nil }
             guard absolute.starts(with: rootParts) else { return nil }
             resolved = Array(absolute.dropFirst(rootParts.count))
+            // Below the root the same rule as for a relative target.
+            for p in resolved {
+                if case .failure = NamePolicy.check(p, isDirectory: false) { return nil }
+            }
             parts = []
         } else {
             resolved = linkParent

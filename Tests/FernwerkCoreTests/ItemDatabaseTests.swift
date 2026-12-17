@@ -219,3 +219,36 @@ import Testing
         #expect(try again.row(path: "a") != nil)
     }
 }
+
+extension ItemDatabaseTests {
+    /// "/" after a prepend character is part of that character: counted by
+    /// characters, the descendants lost their slash (audit C2).
+    @Test func moveKeepsTheSlashAfterAPrependCharacter() throws {
+        let (db, _) = try database()
+        let root = try #require(try db.row(id: ItemDatabase.rootID))
+        let name = "dir\u{0D4E}"
+        try db.applyListing(folder: root, entries: [dir(name)], now: 1)
+        let d = try #require(try db.row(path: name))
+        try db.applyListing(folder: d, entries: [file("child.txt")], now: 1)
+        try db.move(id: d.id, toPath: "renamed", parentID: root.id, entry: dir("renamed"))
+        #expect(try db.row(path: "renamed/child.txt") != nil)
+        #expect(try db.row(path: "renamedchild.txt") == nil)
+    }
+
+    /// A listing asked for under the old path of a folder that was renamed
+    /// meanwhile is not applied (audit C3).
+    @Test func listingOfARenamedFolderIsStale() throws {
+        let (db, _) = try database()
+        let root = try #require(try db.row(id: ItemDatabase.rootID))
+        try db.applyListing(folder: root, entries: [dir("a")], now: 1)
+        let asked = try #require(try db.row(path: "a"))
+        try db.move(id: asked.id, toPath: "b", parentID: root.id, entry: dir("b"))
+        #expect(throws: ItemDatabase.Failure.staleListing) {
+            try db.applyListing(folder: asked, entries: [file("x")], now: 2, expectedTree: asked.tree)
+        }
+        #expect(try db.row(path: "a/x") == nil)
+        let current = try #require(try db.row(id: asked.id))
+        try db.applyListing(folder: current, entries: [file("x")], now: 2, expectedTree: current.tree)
+        #expect(try db.row(path: "b/x") != nil)
+    }
+}

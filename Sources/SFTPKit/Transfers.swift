@@ -110,6 +110,10 @@ extension SFTPClient {
             // LSTAT first: opening a FIFO would block the single-threaded server.
             guard try await lstat(path).type == .file else { throw SFTPError.refused("not a regular file") }
             let handle = try await open(path, flags: .read)
+            // A handle is closed once: the server gives its number to the
+            // next OPEN at once, and a second CLOSE would close a handle of
+            // another transfer (audit A3).
+            var closed = false
             do {
                 let before = try await fstat(handle)
                 guard before.type == .file, let size = before.size else { throw SFTPError.refused("not a regular file") }
@@ -128,11 +132,12 @@ extension SFTPClient {
                 }
                 let after = try await fstat(handle)
                 guard after.size == before.size, after.mtime == before.mtime else { throw SFTPError.changedDuringTransfer }
+                closed = true
                 try await close(handle)
                 if size == 0 { control.progress(0, 0) }
                 return after
             } catch {
-                try? await close(handle)
+                if !closed { try? await close(handle) }
                 throw error
             }
         }
@@ -179,6 +184,8 @@ extension SFTPClient {
             onTemporary(.created(temporary))
 
             var renamed = false
+            // See download: a handle is closed once (audit A3).
+            var closed = false
             do {
                 // 3. The user's uid on this server, from the file just created.
                 let own = try await fstat(handle)
@@ -199,6 +206,7 @@ extension SFTPClient {
                     mode = tm & 0o777
                 }
                 try await fsetstat(handle, Attributes(permissions: mode))
+                closed = true
                 try await close(handle)
                 // 6. Onto the target.
                 if target == nil {
@@ -220,7 +228,7 @@ extension SFTPClient {
                 return try await lstat(path)
             } catch {
                 if !renamed {
-                    try? await close(handle)
+                    if !closed { try? await close(handle) }
                     if (try? await remove(temporary)) != nil { onTemporary(.removed(temporary)) }
                 }
                 throw error
@@ -260,6 +268,10 @@ extension SFTPClient {
         try await withTransferSlot {
             guard try await lstat(path).type == .file else { throw SFTPError.refused("not a regular file") }
             let handle = try await open(path, flags: .read)
+            // A handle is closed once: the server gives its number to the
+            // next OPEN at once, and a second CLOSE would close a handle of
+            // another transfer (audit A3).
+            var closed = false
             do {
                 let before = try await fstat(handle)
                 guard before.type == .file, let size = before.size else { throw SFTPError.refused("not a regular file") }
@@ -283,10 +295,11 @@ extension SFTPClient {
                 }
                 let after = try await fstat(handle)
                 guard after.size == before.size, after.mtime == before.mtime else { throw SFTPError.changedDuringTransfer }
+                closed = true
                 try await close(handle)
                 return after
             } catch {
-                try? await close(handle)
+                if !closed { try? await close(handle) }
                 throw error
             }
         }

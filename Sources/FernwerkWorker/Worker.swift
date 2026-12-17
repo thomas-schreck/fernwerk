@@ -122,22 +122,28 @@ public final class Worker: @unchecked Sendable {
         switch request {
         case .list(let path):
             let entries = try await client.listDirectory(path)
+            // Frames go out while the links are read, cut by number and by
+            // size: one frame must fit a datagram (an entry can take over
+            // 4 KiB), and a folder full of links must not stay silent until
+            // the daemon's watchdog ends the session (audit A4, A5).
             var out: [WorkerEntry] = []
-            out.reserveCapacity(entries.count)
+            var bytes = 0
             for e in entries where e.name.count <= WorkerProtocol.maxName {
                 var w = Self.entry(e.attributes, name: e.name)
                 if w.type == .symlink {
                     let link = try? await client.readlink(PathJoin.child(path, e.name))
                     w.linkTarget = link.flatMap { $0.count <= WorkerProtocol.maxPath ? $0 : nil }
                 }
+                let size = 64 + w.name.count + (w.linkTarget?.count ?? 0)
+                if out.count == WorkerProtocol.entriesPerFrame || bytes + size > WorkerProtocol.maxFrame / 2 {
+                    reply(id, .entries(out, last: false))
+                    out = []
+                    bytes = 0
+                }
                 out.append(w)
+                bytes += size
             }
-            var start = 0
-            while out.count - start > WorkerProtocol.entriesPerFrame {
-                reply(id, .entries(Array(out[start ..< start + WorkerProtocol.entriesPerFrame]), last: false))
-                start += WorkerProtocol.entriesPerFrame
-            }
-            return .entries(Array(out[start...]), last: true)
+            return .entries(out, last: true)
         case .lstat(let path):
             return .entry(try await entry(path))
         case .realpath(let path):

@@ -110,6 +110,7 @@ public final class WorkerConnection: @unchecked Sendable {
     public func call(
         _ request: WorkerRequest, descriptor: Int32? = nil, interim: @escaping @Sendable (WorkerReply) -> Void = { _ in }
     ) async throws -> WorkerReply {
+        try Task.checkCancellation()
         let (id, frame): (UInt32, [UInt8]) = try lock.withLock {
             if let ended { throw ended }
             let id = nextID
@@ -132,7 +133,11 @@ public final class WorkerConnection: @unchecked Sendable {
                     let mine = lock.withLock { pending.removeValue(forKey: id) }
                     end(WorkerFailure(.connectionLost, "worker unreachable"))
                     if let mine { mine.continuation.resume(throwing: NotSent()) }
+                    return
                 }
+                // Cancelled before the request left: the worker dropped that
+                // cancel as it did not know the request yet (audit B2).
+                if Task.isCancelled { try? socket.send(WorkerRequest.cancel(target: id).encode(id: 0)) }
             }
         } onCancel: {
             try? self.socket.send(WorkerRequest.cancel(target: id).encode(id: 0))
@@ -235,6 +240,9 @@ public final class WorkerConnection: @unchecked Sendable {
         let (entry, finished): (Pending, Bool) = try lock.withLock {
             guard var p = pending[id] else { throw ProtocolViolation("reply to unknown request \(id)") }
             guard Self.allowed(reply, for: p.request) else { throw ProtocolViolation("unexpected reply") }
+            if case .progress(let done, let total) = reply {
+                guard done <= total, total <= UInt64(Int64.max) else { throw ProtocolViolation("progress out of range") }
+            }
             if case .entries(let list, _) = reply {
                 p.listed += list.count
                 guard p.listed <= 100_000 else { throw ProtocolViolation("listing above 100000 entries") }

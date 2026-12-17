@@ -11,11 +11,19 @@ public enum Spawn {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
+        // Sources are first copied above every target number: otherwise a
+        // dup2 onto a number that is another entry's source would replace
+        // that source before it is used (audit B12).
+        var copies: [Int32] = []
+        defer { copies.forEach { close($0) } }
         for (target, source) in descriptors {
             if target == source {
                 posix_spawn_file_actions_addinherit_np(&actions, source)
             } else {
-                posix_spawn_file_actions_adddup2(&actions, source, target)
+                let copy = fcntl(source, F_DUPFD_CLOEXEC, 64)
+                guard copy >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+                copies.append(copy)
+                posix_spawn_file_actions_adddup2(&actions, copy, target)
             }
         }
         var attributes: posix_spawnattr_t?
