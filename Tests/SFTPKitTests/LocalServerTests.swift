@@ -145,7 +145,7 @@ func sha256(_ path: String) throws -> String {
         }
         #expect(try s.leftovers().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: s.path("up")))
-        #expect(events.values.count == 2)
+        #expect(events.values.count == 3)  // created, owner, removed
         // The session is still usable after a cancel.
         #expect(try await s.client.lstat(s.path("src")).type == .file)
     }

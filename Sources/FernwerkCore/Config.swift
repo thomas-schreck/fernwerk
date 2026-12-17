@@ -24,10 +24,20 @@ public struct Mount: Equatable, Sendable {
     public var readOnly: Bool
 
     public var displayName: String { label ?? name }
+
+    public init(name: String, host: String, path: String?, label: String?, readOnly: Bool) {
+        self.name = name
+        self.host = host
+        self.path = path
+        self.label = label
+        self.readOnly = readOnly
+    }
 }
 
 public struct Settings: Equatable, Sendable {
     public var mounts: [Mount]
+
+    public init(mounts: [Mount]) { self.mounts = mounts }
 }
 
 public struct ConfigError: Error, Equatable, Sendable, CustomStringConvertible {

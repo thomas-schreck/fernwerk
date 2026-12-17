@@ -232,3 +232,33 @@ Owner decision (2026-12-16): A2 to A6, A8, A10 to A12 of
 - Without `posix-rename@openssh.com`, replacing a file is LSTAT, REMOVE,
   RENAME: a short window without the target. OpenSSH servers announce the
   extension; the fallback is tested but not expected in practice.
+
+## D18 — M2 notes (2026-12-17)
+
+- V5 passed: the worker's `sandbox_init` profile works on macOS 27.2;
+  probes for files, network, mach lookup, fork, exec, signals, process
+  info and IOKit are all denied; no denials in normal operation.
+- V3 passed: a descriptor passed with SCM_RIGHTS into the sandboxed worker
+  can be written. The daemon never relays file data.
+- Control channel: `AF_UNIX`/`SOCK_DGRAM` socket pair, one frame per
+  datagram (a passed descriptor belongs to exactly one frame). BSD returns
+  ENOBUFS instead of blocking when the receive queue is full; senders wait
+  and retry for at most 30 s (found by the hostile worker tests).
+- The daemon links FernwerkCore only, never SFTPKit; the worker protocol
+  has its own strict codec in FernwerkCore.
+- The CLI lives in `Contents/Helpers/fernwerk`, not `Contents/MacOS`:
+  `Fernwerk` and `fernwerk` are one name on the case-insensitive APFS the
+  plan's layout (4.3) overlooked. The app's SwiftPM target is
+  `FernwerkApp` for the same reason; the bundle names it `Fernwerk`.
+- XPC payloads are JSON of `Codable` value types (≤ 8 MiB), so no
+  `NSXPCInterface` class allowlists are needed; descriptors travel as
+  `FileHandle`.
+- fernwerkd finds its worker next to itself with `proc_pidpath`: launchd
+  passes `BundleProgram` as a relative argv[0].
+- The XPC identity tests run against the installed daemon
+  (`scripts/xpc-tests.sh`); an Apple Development certificate is not on
+  this machine, so that refusal (A2) is covered by the requirement text
+  only.
+- Test host setup: the Fernwerk config did not exist, so it was created
+  with one mount `test` → `<test host>:<test path>/fernwerk-test-<uuid>`
+  (the only allowed directory), created for this purpose.

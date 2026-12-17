@@ -1,7 +1,18 @@
 # fernwerk — build without Xcode (Command Line Tools only)
 VERSION ?= $(eval VERSION := $(shell scripts/version.sh))$(VERSION)
+BUILD   ?= 1
+APP     := dist/Fernwerk.app
+MACOS   := $(APP)/Contents/MacOS
+EXT     := $(APP)/Contents/PlugIns/FernwerkProvider.appex
+REL     := .build/release
+# Every bundle build is signed with the Developer ID (plan 13): File
+# Provider and the app group need the Team ID, and without ad-hoc builds no
+# weaker code signing requirement exists anywhere. No default on purpose.
+SIGN_ID ?=
+CODESIGN = codesign --force --timestamp --options runtime --sign "$(SIGN_ID)"
+INSTALL_DIR ?= $(HOME)/Applications
 
-.PHONY: test test-asan build coverage format lint clean
+.PHONY: test test-asan build coverage format lint clean app install-app check-sign
 
 test:
 	swift test
@@ -24,6 +35,56 @@ format:
 
 lint:
 	$(SWIFT_FORMAT) lint --strict --recursive --parallel $(FORMAT_PATHS)
+
+check-sign:
+	@test -n "$(SIGN_ID)" || { echo 'make app: set SIGN_ID="Developer ID Application: …" (no ad-hoc builds, plan 13)'; exit 2; }
+
+# Inside out: helpers, extension, then the app. Each executable gets its own
+# identifier; the XPC requirements (plan 8.1) check exactly these.
+app: check-sign
+	swift build -c release --product fernwerkd
+	swift build -c release --product fernwerk-sftp
+	swift build -c release --product fernwerk
+	swift build -c release --product FernwerkApp
+	rm -rf $(APP)
+	mkdir -p $(MACOS) $(APP)/Contents/Helpers $(APP)/Contents/Library/LaunchAgents $(APP)/Contents/Resources
+	cp Resources/Info.plist $(APP)/Contents/Info.plist
+	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" -c "Set :CFBundleVersion $(BUILD)" $(APP)/Contents/Info.plist
+	cp Resources/de.schreck-thomas.fernwerk.daemon.plist $(APP)/Contents/Library/LaunchAgents/
+	cp $(REL)/FernwerkApp $(MACOS)/Fernwerk
+	cp $(REL)/fernwerkd $(REL)/fernwerk-sftp $(MACOS)/
+	# Not in MacOS/: "fernwerk" and "Fernwerk" are one name on APFS (D18).
+	cp $(REL)/fernwerk $(APP)/Contents/Helpers/
+	$(MAKE) provider
+	$(CODESIGN) -i de.schreck-thomas.fernwerk.sftp $(MACOS)/fernwerk-sftp
+	$(CODESIGN) -i de.schreck-thomas.fernwerk.cli $(APP)/Contents/Helpers/fernwerk
+	$(CODESIGN) -i de.schreck-thomas.fernwerk.daemon --entitlements Resources/daemon.entitlements $(MACOS)/fernwerkd
+	@if [ -d $(EXT) ]; then $(CODESIGN) --entitlements Resources/provider.entitlements $(EXT); fi
+	$(CODESIGN) $(APP)
+	codesign --verify --deep --strict $(APP)
+	@echo "→ $(APP) $(VERSION)"
+
+# The File Provider extension (M3): swiftc directly, as SwiftPM cannot build
+# an app extension (D1).
+provider:
+	@if [ -d Sources/FernwerkProvider ]; then \
+		mkdir -p $(EXT)/Contents/MacOS && \
+		cp Resources/Provider-Info.plist $(EXT)/Contents/Info.plist && \
+		/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" -c "Set :CFBundleVersion $(BUILD)" $(EXT)/Contents/Info.plist && \
+		swiftc -O -swift-version 6 -target arm64-apple-macos27.0 -parse-as-library -application-extension \
+			-module-name FernwerkProvider Sources/FernwerkCore/*.swift Sources/FernwerkCore/Localization/*.swift \
+			Sources/FernwerkProvider/*.swift -lsqlite3 \
+			-Xlinker -e -Xlinker _NSExtensionMain -o $(EXT)/Contents/MacOS/FernwerkProvider; \
+	fi
+
+# Installs into ~/Applications and starts it through LaunchServices, which
+# registers the agent (S2: a process started from a terminal is attributed
+# to the terminal).
+install-app: app
+	mkdir -p $(INSTALL_DIR)
+	rm -rf $(INSTALL_DIR)/Fernwerk.app
+	ditto $(APP) $(INSTALL_DIR)/Fernwerk.app
+	open $(INSTALL_DIR)/Fernwerk.app
 
 clean:
 	swift package clean

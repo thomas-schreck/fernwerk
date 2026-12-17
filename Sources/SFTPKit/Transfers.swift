@@ -93,6 +93,9 @@ final class ProgressCounter: @unchecked Sendable {
 
 public enum TemporaryEvent: Sendable, Hashable {
     case created(String)
+    /// The uid the server gave the temporary file: only a file with this
+    /// owner is removed as a leftover later (plan 7.6).
+    case owner(String, uid: UInt32)
     case removed(String)
 }
 
@@ -179,6 +182,7 @@ extension SFTPClient {
             do {
                 // 3. The user's uid on this server, from the file just created.
                 let own = try await fstat(handle)
+                if let uid = own.uid { onTemporary(.owner(temporary, uid: uid)) }
                 // 4. Data.
                 let size = try source.size()
                 let counter = ProgressCounter(total: size, report: control.progress)
@@ -225,7 +229,14 @@ extension SFTPClient {
     /// on Darwin (arc4random).
     static func temporaryName() -> String {
         var g = SystemRandomNumberGenerator()
-        let hex = (0 ..< 16).map { _ in String(format: "%02x", UInt8.random(in: 0 ... 255, using: &g)) }.joined()
+        // No String(format:): it may load locale data, which the worker's
+        // sandbox does not allow.
+        let digits = Array("0123456789abcdef")
+        let hex = String(
+            (0 ..< 16).flatMap { _ -> [Character] in
+                let b = UInt8.random(in: 0 ... 255, using: &g)
+                return [digits[Int(b >> 4)], digits[Int(b & 15)]]
+            })
         return ".fernwerk-\(hex).part"
     }
 
@@ -262,8 +273,8 @@ extension SFTPClient {
     }
 }
 
-enum PathJoin {
-    static func child(_ directory: String, _ name: String) -> String {
+public enum PathJoin {
+    public static func child(_ directory: String, _ name: String) -> String {
         directory == "/" ? "/" + name : directory + "/" + name
     }
 }
