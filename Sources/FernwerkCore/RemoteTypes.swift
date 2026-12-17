@@ -73,7 +73,13 @@ public struct RemoteError: Error, Codable, Sendable, Equatable, CustomStringConv
 
     public var description: String { message.isEmpty ? code.rawValue : "\(code.rawValue): \(message)" }
 
+    /// The message of a refusal because the file changed on the server.
+    public static let changedMessage = "changed on the server"
+
+    public var isChangedOnServer: Bool { code == .refused && message == Self.changedMessage }
+
     public static func from(_ f: WorkerFailure) -> RemoteError {
+        if f.code == .changedDuringTransfer { return RemoteError(.refused, changedMessage) }
         let code: Code =
             switch f.code {
             case .noSuchFile: .noSuchItem

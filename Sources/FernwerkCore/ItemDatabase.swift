@@ -125,10 +125,14 @@ public final class ItemDatabase: @unchecked Sendable {
         try locked { try query("SELECT \(Self.columns) FROM items WHERE path = ?", [.text(path)], Self.decodeRow).first }
     }
 
-    public func children(of parentID: String) throws -> [Row] {
+    /// Children ordered by path, for paging: `after` is the last path of
+    /// the previous page. A mark instead of an offset, so rows that a
+    /// listing adds or removes meanwhile shift nothing (audit C9).
+    public func children(of parentID: String, after: String? = nil, limit: Int = .max) throws -> [Row] {
         try locked {
             try query(
-                "SELECT \(Self.columns) FROM items WHERE parent_id = ? AND id != ? ORDER BY path", [.text(parentID), .text(Self.rootID)],
+                "SELECT \(Self.columns) FROM items WHERE parent_id = ? AND id != ? AND path > ? ORDER BY path LIMIT ?",
+                [.text(parentID), .text(Self.rootID), .text(after ?? ""), .int(Int64(min(limit, Int(Int64.max))))],
                 Self.decodeRow)
         }
     }
@@ -139,12 +143,13 @@ public final class ItemDatabase: @unchecked Sendable {
     }
 
     /// Folders that were listed at least once (manual refresh, plan 9.6).
-    /// Every item but the root, ordered by path, for the working set.
-    public func all(offset: Int, limit: Int) throws -> [Row] {
+    /// Every item but the root, ordered by path, for the working set; paged
+    /// by the last path like `children`.
+    public func all(after: String?, limit: Int) throws -> [Row] {
         try locked {
             try query(
-                "SELECT \(Self.columns) FROM items WHERE id != ? ORDER BY path LIMIT ? OFFSET ?",
-                [.text(Self.rootID), .int(Int64(limit)), .int(Int64(offset))], Self.decodeRow)
+                "SELECT \(Self.columns) FROM items WHERE id != ? AND path > ? ORDER BY path LIMIT ?",
+                [.text(Self.rootID), .text(after ?? ""), .int(Int64(limit))], Self.decodeRow)
         }
     }
 
@@ -196,8 +201,14 @@ public final class ItemDatabase: @unchecked Sendable {
             for (_, id, kind) in page { latest[id] = kind }
             var updated: [Row] = []
             var deleted: [String] = []
-            for (id, kind) in latest {
-                if kind == 1, let r = try query("SELECT \(Self.columns) FROM items WHERE id = ?", [.text(id)], Self.decodeRow).first {
+            // Decided by whether the row exists, not by the last kind: a move
+            // logs a deletion for the old folder, and a page may end between
+            // that and the update (audit C8). For one folder's changes, a row
+            // that now lives elsewhere left it.
+            for id in latest.keys {
+                if let r = try query("SELECT \(Self.columns) FROM items WHERE id = ?", [.text(id)], Self.decodeRow).first,
+                    parent == nil || r.parentID == parent
+                {
                     updated.append(r)
                 } else {
                     deleted.append(id)

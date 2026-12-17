@@ -75,7 +75,7 @@ import Testing
         let db = try ItemDatabase(url: url)
         #expect(db.generation == "g-old")
         #expect(try db.row(path: "a")?.id == "keep-me")
-        #expect(try db.all(offset: 0, limit: 10).map(\.id) == ["keep-me"])
+        #expect(try db.all(after: nil, limit: 10).map(\.id) == ["keep-me"])
     }
 
     @Test func touchReportsSubtree() throws {
@@ -155,6 +155,48 @@ import Testing
         // Folder enumerator: only the root's children.
         let rootOnly = try db.changes(after: a0, parent: ItemDatabase.rootID)
         #expect(rootOnly.deleted.count == 1)
+    }
+
+    /// A move logs a deletion for the old folder and then an update; a page
+    /// that ends between them must not report the item as deleted (C8).
+    @Test func moveAtAPageBoundaryIsNotADeletion() throws {
+        let (db, _) = try database()
+        let root = try #require(try db.row(id: ItemDatabase.rootID))
+        try db.applyListing(folder: root, entries: [dir("a"), dir("b")], now: 1)
+        let a = try #require(try db.row(path: "a"))
+        let b = try #require(try db.row(path: "b"))
+        try db.applyListing(folder: a, entries: [file("f")], now: 2)
+        let f = try #require(try db.row(path: "a/f"))
+        let start = try db.currentAnchor()
+        try db.move(id: f.id, toPath: "b/f", parentID: b.id, entry: file("f"))
+        var anchor = start
+        var deleted: [String] = []
+        var updated: [String] = []
+        for _ in 0 ..< 20 {
+            let page = try db.changes(after: anchor, limit: 1)
+            deleted += page.deleted
+            updated += page.updated.map(\.id)
+            if !page.moreComing { break }
+            anchor = page.anchor
+        }
+        #expect(!deleted.contains(f.id))
+        #expect(updated.contains(f.id))
+        // For the old folder alone, the item left it.
+        #expect(try db.changes(after: start, parent: a.id).deleted == [f.id])
+    }
+
+    /// Pages are marked by the last path, so rows added meanwhile shift
+    /// nothing (C9).
+    @Test func pagingByPathSkipsNothing() throws {
+        let (db, _) = try database()
+        let root = try #require(try db.row(id: ItemDatabase.rootID))
+        try db.applyListing(folder: root, entries: ["b", "d", "f", "h"].map { file($0) }, now: 1)
+        let first = try db.all(after: nil, limit: 2)
+        #expect(first.map(\.path) == ["b", "d"])
+        // Rows before the mark appear meanwhile; the next page is unaffected.
+        try db.applyListing(folder: root, entries: ["a", "b", "c", "d", "f", "h"].map { file($0) }, now: 2)
+        #expect(try db.all(after: first.last!.path, limit: 10).map(\.path) == ["f", "h"])
+        #expect(try db.children(of: root.id, after: "c", limit: 2).map(\.path) == ["d", "f"])
     }
 
     @Test func typeChangeIsDeletePlusInsert() throws {

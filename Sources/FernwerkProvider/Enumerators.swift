@@ -36,21 +36,11 @@ final class FolderEnumerator: NSObject, NSFileProviderEnumerator, @unchecked Sen
         let observer = UncheckedObserver(observer)
         Task {
             do {
-                var offset = 0
-                let initial =
-                    page.rawValue == NSFileProviderPage.initialPageSortedByName as Data
-                    || page.rawValue == NSFileProviderPage.initialPageSortedByDate as Data
-                if initial {
-                    try await provider.relist(folderID: folderID, force: true)
-                } else {
-                    offset = Int(String(decoding: page.rawValue, as: UTF8.self)) ?? 0
-                }
-                let children = try provider.db.children(of: folderID)
-                let slice = children.dropFirst(offset).prefix(Self.pageSize)
-                observer.value.didEnumerate(slice.map(provider.item))
-                let next = offset + slice.count
-                observer.value.finishEnumerating(
-                    upTo: next < children.count ? NSFileProviderPage(Data(String(next).utf8)) : nil)
+                let after = PageMark.decode(page)
+                if after == nil { try await provider.relist(folderID: folderID, force: true) }
+                let rows = try provider.db.children(of: folderID, after: after, limit: Self.pageSize)
+                observer.value.didEnumerate(rows.map(provider.item))
+                observer.value.finishEnumerating(upTo: rows.count == Self.pageSize ? PageMark.encode(rows.last!.path) : nil)
             } catch {
                 observer.value.finishEnumeratingWithError(provider.fileProviderError(error))
             }
@@ -86,13 +76,11 @@ final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator, @unchecked
     /// All known items. The system enumerates this after an expired anchor
     /// (new database) and drops every item it does not get back.
     func enumerateItems(for observer: NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) {
-        let offset = Int(String(decoding: page.rawValue, as: UTF8.self)) ?? 0
         do {
-            let rows = try provider.db.all(offset: offset, limit: FolderEnumerator.pageSize)
+            let rows = try provider.db.all(after: PageMark.decode(page), limit: FolderEnumerator.pageSize)
             observer.didEnumerate(rows.map(provider.item))
             observer.finishEnumerating(
-                upTo: rows.count == FolderEnumerator.pageSize
-                    ? NSFileProviderPage(Data(String(offset + rows.count).utf8)) : nil)
+                upTo: rows.count == FolderEnumerator.pageSize ? PageMark.encode(rows.last!.path) : nil)
         } catch {
             observer.finishEnumeratingWithError(provider.fileProviderError(error))
         }
@@ -125,4 +113,20 @@ final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator, @unchecked
 struct UncheckedObserver<T>: @unchecked Sendable {
     let value: T
     init(_ v: T) { value = v }
+}
+
+/// A page is the last path of the one before; the system's initial pages
+/// carry no mark.
+enum PageMark {
+    static let prefix: [UInt8] = Array("fernwerk-after:".utf8)
+
+    static func encode(_ path: String) -> NSFileProviderPage {
+        NSFileProviderPage(Data(prefix + Array(path.utf8)))
+    }
+
+    static func decode(_ page: NSFileProviderPage) -> String? {
+        let bytes = [UInt8](page.rawValue)
+        guard bytes.starts(with: prefix) else { return nil }
+        return String(validating: bytes.dropFirst(prefix.count), as: UTF8.self)
+    }
 }

@@ -29,9 +29,12 @@ extension Provider: NSFileProviderPartialContentFetching {
         // The system's version must be the one we know; otherwise the file
         // changed and the folder is listed again.
         let current = Item(row, readOnly: false, rootName: "").itemVersion
+        // The header names versionNoLongerAvailable for this: the system
+        // then asks for the new version instead of retrying the old one
+        // (audit C12).
         guard requestedVersion.contentVersion == current.contentVersion else {
             refreshInBackground(row.parentID)
-            done.call(nil, nil, NSRange(location: 0, length: 0), [], NSFileProviderError(.cannotSynchronize))
+            done.call(nil, nil, NSRange(location: 0, length: 0), [], NSFileProviderError(.versionNoLongerAvailable))
             return progress
         }
         let ahead = readAhead(for: row.id, at: requestedRange)
@@ -66,6 +69,10 @@ extension Provider: NSFileProviderPartialContentFetching {
                 progress.completedUnitCount = progress.totalUnitCount
                 finishedRange(row.id, range, used: ahead)
                 done.call(target, item(row), range, [], nil)
+            } catch let e as RemoteError where e.isChangedOnServer {
+                if let url { try? FileManager.default.removeItem(at: url) }
+                refreshInBackground(row.parentID)
+                done.call(nil, nil, NSRange(location: 0, length: 0), [], NSFileProviderError(.versionNoLongerAvailable))
             } catch {
                 if let url { try? FileManager.default.removeItem(at: url) }
                 done.call(nil, nil, NSRange(location: 0, length: 0), [], fileProviderError(error))

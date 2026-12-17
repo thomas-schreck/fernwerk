@@ -17,6 +17,7 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
     /// Per item: where the last range ended and the next read-ahead.
     private var sequential: [String: (end: Int, readAhead: UInt64)] = [:]
     private var readOnly = false
+    private var signalScheduled = false
 
     required init(domain: NSFileProviderDomain) {
         self.domain = domain
@@ -45,9 +46,30 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
             }
         }
         Task { await self.loadMountInfo() }
+        Task.detached(priority: .background) { [domain] in Self.removeOldTemporaryFiles(domain) }
     }
 
     func invalidate() {}
+
+    /// Downloads land in the domain's temporary folder and are handed to the
+    /// system; after a crash they stay, up to 256 MiB each. The header gives
+    /// that folder to the extension. Only files older than an hour, so a
+    /// transfer of another process of this domain is never touched (audit
+    /// C14).
+    static func removeOldTemporaryFiles(_ domain: NSFileProviderDomain) {
+        guard let manager = NSFileProviderManager(for: domain), let dir = try? manager.temporaryDirectoryURL(),
+            let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path)
+        else { return }
+        let limit = Date().addingTimeInterval(-3600)
+        for name in names {
+            let path = dir.appendingPathComponent(name).path
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+                attrs[.type] as? FileAttributeType == .typeRegular,
+                let modified = attrs[.modificationDate] as? Date, modified < limit
+            else { continue }
+            try? FileManager.default.removeItem(atPath: path)
+        }
+    }
 
     private func loadMountInfo() async {
         guard let mounts = try? await client.call([MountInfo].self, { s, r in s.mounts(reply: r) }),
@@ -178,6 +200,25 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
 
     func signalWorkingSet() {
         NSFileProviderManager(for: domain)?.signalEnumerator(for: .workingSet) { _ in }
+    }
+
+    /// A create, rename or upload of the system's own gives the folders
+    /// above it new versions. Until the system takes them from the working
+    /// set, its base versions are old and a delete of such a folder is
+    /// refused; without a signal that lasted until its next poll, about 30
+    /// seconds. Coalesced, so copying many files signals a few times only.
+    func signalWorkingSetSoon() {
+        let schedule = lock.withLock {
+            guard !signalScheduled else { return false }
+            signalScheduled = true
+            return true
+        }
+        guard schedule else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            lock.withLock { signalScheduled = false }
+            signalWorkingSet()
+        }
     }
 
     /// The last working-set anchor the system enumerated changes from: it
@@ -342,14 +383,32 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
         // them (a dataless item during reimport). Never write an empty file
         // in its place.
         // Only an explicitly empty file may be created without contents.
+        let mayExist = options.contains(.mayAlreadyExist)
         if !isFolder, url == nil, itemTemplate.documentSize??.uint64Value != 0 {
-            done.call(nil, [], false, NSFileProviderError(.cannotSynchronize))
+            guard mayExist else {
+                done.call(nil, [], false, NSFileProviderError(.cannotSynchronize))
+                return progress
+            }
+            // A reimport: take the server's file if there is one, else tell
+            // the system there is nothing to match, as the header asks
+            // (audit C10).
+            Task {
+                do {
+                    let existing = try await self.stat(path)
+                    guard existing.kind == .file else { return done.call(nil, [], false, nil) }
+                    let row = try self.db.upsert(path: path, parentID: parent.id, entry: existing)
+                    done.call(self.item(row), [], false, nil)
+                } catch let e as RemoteError where e.code == .noSuchItem {
+                    done.call(nil, [], false, nil)
+                } catch {
+                    done.call(nil, [], false, self.fileProviderError(error))
+                }
+            }
             return progress
         }
         let transferID = UUID().uuidString
         let client = self.client
         progress.cancellationHandler = { client.cancel(transferID) }
-        let mayExist = options.contains(.mayAlreadyExist)
         Task {
             do {
                 // Creating never replaces anything on the server (plan 9.7):
@@ -358,13 +417,32 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
                 // (same type only), otherwise it is a collision.
                 let entry: RemoteEntry
                 var takenFromServer = false
+                var finalPath = path
                 do {
                     if isFolder {
                         entry = try await client.call(RemoteEntry.self) { s, r in
                             s.mkdir(XPCCoding.encode(PathRequest(mount: self.mount, path: path)) ?? Data(), reply: r)
                         }
                     } else {
-                        entry = try await upload(url, to: path, replacing: false, transferID: transferID, progress: progress)
+                        do {
+                            entry = try await upload(url, to: path, replacing: false, transferID: transferID, progress: progress)
+                        } catch let e as RemoteError where e.code == .noSuchItem {
+                            // The folder was renamed during the upload: once
+                            // more at its new path, or the system would make
+                            // the folder again beside it (audit C14).
+                            guard let now = try? db.row(id: parent.id), now.kind == .directory,
+                                Array(now.path.utf8) != Array(parent.path.utf8)
+                            else { throw e }
+                            finalPath = ItemDatabase.join(now.path, name)
+                            // A new id: the daemon may not have released the
+                            // first one yet when its reply arrives.
+                            let retryID = UUID().uuidString
+                            progress.cancellationHandler = {
+                                client.cancel(transferID)
+                                client.cancel(retryID)
+                            }
+                            entry = try await upload(url, to: finalPath, replacing: false, transferID: retryID, progress: progress)
+                        }
                     }
                 } catch let e as RemoteError where e.code == .stopped && !isFolder {
                     // Cancelled from the menu: the new file stays on the Mac,
@@ -373,13 +451,21 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
                     // the server, which for a new file does not exist yet.
                     throw NSFileProviderError(.excludedFromSync)
                 } catch let e as RemoteError where e.code == .exists && mayExist {
-                    let existing = try await self.stat(path)
+                    let existing = try await self.stat(finalPath)
                     guard existing.kind == (isFolder ? .directory : .file) else { throw NSFileProviderError(.filenameCollision) }
+                    // Taking the server's file replaces the local one. Only
+                    // when they are the same size; otherwise a collision, so
+                    // the system keeps the local copy under a new name and
+                    // uploads it (audit C10).
+                    if !isFolder, let url, Self.fileSize(url) != existing.size {
+                        throw NSFileProviderError(.filenameCollision)
+                    }
                     entry = existing
                     takenFromServer = !isFolder
                 }
-                let row = try db.upsert(path: path, parentID: parent.id, entry: entry)
+                let row = try db.upsert(path: finalPath, parentID: parent.id, entry: entry)
                 done.call(item(row), [], takenFromServer, nil)
+                signalWorkingSetSoon()
             } catch {
                 done.call(nil, [], false, fileProviderError(error))
             }
@@ -453,6 +539,7 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
                 }
                 // Tags, Finder info, dates and xattrs are not stored: acknowledged and dropped.
                 done.call(self.item(row), [], false, nil)
+                signalWorkingSetSoon()
             } catch let e as RemoteError where e.code == .noSuchItem && changedFields.contains(.contents) {
                 // The file or a folder above it is gone or renamed on the
                 // server. Listed again from where the server still agrees.
@@ -561,6 +648,10 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
     }
 
     // MARK: Helpers
+
+    static func fileSize(_ url: URL) -> UInt64? {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.uint64Value
+    }
 
     /// A refusal carries the item's current state: only with it does the
     /// system put the item back on disk; a bare `deletionRejected` made it
