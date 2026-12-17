@@ -27,13 +27,20 @@ and the limits.
 
 ## Install
 
-Download `Fernwerk-<version>.dmg` from the
+With [Homebrew](https://brew.sh):
+
+```sh
+brew tap thomas-schreck/tap
+brew trust thomas-schreck/tap      # Homebrew asks before using third-party taps
+brew install --cask thomas-schreck/tap/fernwerk
+```
+
+Or download `Fernwerk-<version>.dmg` from the
 [latest release](https://github.com/thomas-schreck/fernwerk/releases/latest).
 To check that it was built by this repository's release workflow:
 `gh attestation verify Fernwerk-<version>.dmg -R thomas-schreck/fernwerk`.
-With Homebrew: `brew install --cask thomas-schreck/tap/fernwerk`.
 
-1. Open the DMG and drag Fernwerk to Applications.
+1. Open the DMG and drag Fernwerk to Applications (Homebrew does this).
 2. Start Fernwerk once from Applications. This registers the background
    service (`fernwerkd`) and creates an empty config file. Approve it in
    System Settings → General → Login Items & Extensions if macOS asks.
