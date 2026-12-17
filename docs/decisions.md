@@ -413,3 +413,37 @@ Owner decision (2026-12-16): A2 to A6, A8, A10 to A12 of
   refusal (unknown child) both: server unchanged, folder back locally
   within seconds with both files; a second delete after the Finder showed
   both files went through.
+
+## D24 — Sparkle updates and the About panel (2026-12-17)
+
+- Owner decision: updates with Sparkle and the About panel as in hexwerk
+  and lesewerk. This reverses the v1 non-goal "Auto-update (Sparkle)".
+- Same pattern as lesewerk: Sparkle 2.11.0 from SwiftPM, embedded in
+  `Contents/Frameworks` and re-signed inside out with the Developer ID (so
+  library validation stays on, unlike hexwerk's ad-hoc period). SUFeedURL
+  is the appcast of the latest GitHub release, signed with the EdDSA key
+  shared with hexwerk and lesewerk (public half in Info.plist);
+  SURequireSignedFeed and SUVerifyUpdateBeforeExtraction are on, system
+  profiling off. Sparkle asks once whether to check automatically.
+- Only release builds update: `make dist UPDATES=1 BUILD=<n>` sets
+  FernwerkUpdates; other builds have no updater and the menu item is
+  disabled. `make dist` refuses UPDATES=1 with build number 1 and writes
+  `dist/appcast.xml` (scripts/appcast.sh, from hexwerk) for the release.
+  Signing the appcast with the keychain key was tested locally.
+- The Fernwerk app runs without a sandbox, so Sparkle's own installer runs
+  directly (no installer launcher or downloader service settings).
+- An update swaps the whole bundle, which unregisters the extension and
+  leaves the old fernwerkd running. On the first launch of a new build
+  (CFBundleVersion and commit) the app runs `pluginkit -a` for its
+  extension and `launchctl kickstart -k` for the daemon. Not yet tested
+  with a real Sparkle update; the first update after v0.1 has to check it.
+- About panel: version, build number and commit, short description,
+  repository link, license, bundled libraries and a link to
+  THIRD_PARTY_NOTICES.md at the build's commit (new file, also copied into
+  the app's Resources with LICENSE).
+- `make install-app` quits the running app first; `open` did not restart
+  it, so the old code kept running.
+- App icon (owner choice): the siblings' style, a folder outline with
+  "ssh://"; at 16 and 32 points (up to 64 pixels) "~/", because the longer
+  text is unreadable there. `make icon` renders it from
+  Resources/icon/logo.swift; AppIcon.icns is committed.

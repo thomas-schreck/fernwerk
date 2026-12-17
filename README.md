@@ -1,3 +1,5 @@
+<p align="center"><img src="Resources/icon/README-icon.png" width="96" alt=""></p>
+
 # Fernwerk
 
 Fernwerk shows remote directories in the macOS Finder sidebar, reached over
@@ -94,6 +96,11 @@ IdentityFile, IdentityAgent, ProxyJump, ciphers, known_hosts files.
   file. The last writer wins; there is no conflict detection.
 - macOS keeps local copies of files you opened and evicts them when space
   is needed. They are on your disk: use FileVault.
+
+## Updates
+
+Fernwerk checks for updates with Sparkle and asks before installing one
+("Check for Updates…" in the menu). Updates are signed; see SECURITY.md.
 
 ## Troubleshooting
 

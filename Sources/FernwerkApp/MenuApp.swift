@@ -40,6 +40,8 @@ final class MenuController: NSObject, NSMenuDelegate {
         let login = add(L("Start at login"), #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(.separator())
+        add(L("About Fernwerk"), #selector(about))
+        add(L("Check for Updates…"), #selector(checkForUpdates)).isEnabled = Updates.controller != nil
         add(L("Quit Fernwerk"), #selector(quit))
     }
 
@@ -168,6 +170,13 @@ final class MenuController: NSObject, NSMenuDelegate {
     }
 
     @objc private func quit() { NSApplication.shared.terminate(nil) }
+
+    @objc private func about() { About.show() }
+
+    @objc private func checkForUpdates() {
+        NSApp.activate()
+        Updates.controller?.checkForUpdates(nil)
+    }
 
     @objc private func openInFinder(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String else { return }

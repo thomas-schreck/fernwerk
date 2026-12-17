@@ -12,8 +12,18 @@
 	<key>CFBundleShortVersionString</key><string>0.1.0</string>
 	<key>CFBundleVersion</key><string>1</string>
 	<key>CFBundleLocalizations</key><array><string>en</string><string>de</string></array>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>LSMinimumSystemVersion</key><string>27.0</string>
 	<key>LSUIElement</key><true/>
 	<key>NSHumanReadableCopyright</key><string>Copyright © 2026 Thomas Schreck. MIT License.</string>
+	<!-- Sparkle updates, as in hexwerk and lesewerk: the appcast of the
+	     latest release, signed like every update with the EdDSA key whose
+	     public half is below. Without SUEnableAutomaticChecks Sparkle asks
+	     once whether to check automatically. -->
+	<key>SUFeedURL</key><string>https://github.com/thomas-schreck/fernwerk/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key><string>vYVHPBVkmClClz3mRTv2Hiy7+vU4ZsNOy+BIysReT8s=</string>
+	<key>SURequireSignedFeed</key><true/>
+	<key>SUVerifyUpdateBeforeExtraction</key><true/>
+	<key>SUEnableSystemProfiling</key><false/>
 </dict>
 </plist>

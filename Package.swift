@@ -22,7 +22,9 @@ let package = Package(
         .library(name: "FernwerkCore", targets: ["FernwerkCore"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.6.0")
+        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.6.0"),
+        // Updates for the app: checks the appcast, downloads, verifies and installs.
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0"),
     ],
     targets: [
         // SFTP v3 codec and client. Runs only inside the sandboxed worker
@@ -43,7 +45,10 @@ let package = Package(
             dependencies: ["FernwerkCore", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
         // The app; the bundle names its executable "Fernwerk" (case-insensitive
         // file systems do not allow a target "Fernwerk" next to "fernwerk").
-        .executableTarget(name: "FernwerkApp", dependencies: ["FernwerkCore"]),
+        .executableTarget(
+            name: "FernwerkApp", dependencies: ["FernwerkCore", .product(name: "Sparkle", package: "Sparkle")],
+            // `make app` puts Sparkle.framework into Contents/Frameworks.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
         // Test helper only: the worker's sandbox with probes. Not bundled.
         .executableTarget(name: "fernwerk-probe", dependencies: ["FernwerkWorker", "FernwerkCore"]),
         // Test helper only: XPC identity tests (scripts/xpc-tests.sh).

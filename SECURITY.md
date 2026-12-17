@@ -17,8 +17,8 @@ public issue. You will get an answer within a week.
    host, and must not weaken Touch ID confirmation of agent keys.
 2. **Your Mac**: files outside the Fernwerk folders, and code execution.
 3. **Your files on the servers**, including those outside the mount root.
-4. **The Developer ID signing key**, which other apps of the same team
-   share.
+4. **The Developer ID signing key** and the **Sparkle EdDSA key**, both
+   shared with other apps of the same owner.
 5. **Availability**: the Finder must not hang.
 
 ## Attackers and defences
@@ -46,6 +46,22 @@ list (never a shell) and these options, which win over `~/.ssh/config`:
 local or remote commands, no TTY. The host is always a `Host` alias from
 your config, passed after `--`. Fernwerk stores, logs or transmits no
 credentials and no host keys.
+
+## Updates
+
+The app updates itself with [Sparkle](https://sparkle-project.org), as
+hexwerk and lesewerk do. It reads the appcast of the latest GitHub release
+and installs an update only after asking. Appcast and update are signed with
+an EdDSA key whose public half is in `Info.plist`; the app refuses an
+unsigned appcast (`SURequireSignedFeed`) and checks the update before
+unpacking it (`SUVerifyUpdateBeforeExtraction`). The update must also carry
+the Developer ID signature of Team `BZ2FAUGS9B`. Sparkle runs only in the
+menu bar app; the daemon, the SFTP workers and the File Provider extension
+have no part in it. Only release builds check for updates.
+
+Accepted: whoever holds both the EdDSA key and the Developer ID key can
+ship an update to every installation. The EdDSA key is shared with hexwerk
+and lesewerk, so a leak affects all three.
 
 ## Residual risks
 

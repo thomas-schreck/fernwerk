@@ -1,6 +1,13 @@
 # fernwerk — build without Xcode (Command Line Tools only)
 VERSION ?= $(eval VERSION := $(shell scripts/version.sh))$(VERSION)
 BUILD   ?= 1
+COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null)
+# Only release builds update (UPDATES=1 with a rising BUILD number): any
+# other build, build number 1, would be replaced by the first release.
+UPDATES ?= 0
+# Sparkle (updates) from the resolved package; `make app` embeds it.
+SPARKLE := .build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework
+SPARKLE_B = $(APP)/Contents/Frameworks/Sparkle.framework/Versions/B
 APP     := dist/Fernwerk.app
 MACOS   := $(APP)/Contents/MacOS
 EXT     := $(APP)/Contents/PlugIns/FernwerkProvider.appex
@@ -18,7 +25,7 @@ NOTARY_PROFILE ?=
 export NOTARY_PROFILE
 NOTARIZE := $(if $(or $(NOTARY_PROFILE),$(NOTARY_KEY_PATH)),scripts/notarize.sh)
 
-.PHONY: test test-asan build coverage format lint clean app install-app check-sign dist
+.PHONY: test test-asan build coverage format lint clean app install-app check-sign dist icon
 
 test:
 	swift test
@@ -55,17 +62,29 @@ app: check-sign
 	rm -rf $(APP)
 	mkdir -p $(MACOS) $(APP)/Contents/Helpers $(APP)/Contents/Library/LaunchAgents $(APP)/Contents/Resources
 	cp Resources/Info.plist $(APP)/Contents/Info.plist
-	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" -c "Set :CFBundleVersion $(BUILD)" $(APP)/Contents/Info.plist
+	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" -c "Set :CFBundleVersion $(BUILD)" \
+		-c "Add :FernwerkCommit string $(COMMIT)" \
+		-c "Add :FernwerkUpdates bool $(if $(filter 1,$(UPDATES)),true,false)" $(APP)/Contents/Info.plist
 	cp Resources/de.schreck-thomas.fernwerk.daemon.plist $(APP)/Contents/Library/LaunchAgents/
 	cp $(REL)/FernwerkApp $(MACOS)/Fernwerk
 	cp $(REL)/fernwerkd $(REL)/fernwerk-sftp $(MACOS)/
 	# Not in MacOS/: "fernwerk" and "Fernwerk" are one name on APFS (D18).
 	cp $(REL)/fernwerk $(APP)/Contents/Helpers/
+	cp LICENSE THIRD_PARTY_NOTICES.md Resources/AppIcon.icns $(APP)/Contents/Resources/
 	$(MAKE) provider
 	$(CODESIGN) -i de.schreck-thomas.fernwerk.sftp $(MACOS)/fernwerk-sftp
 	$(CODESIGN) -i de.schreck-thomas.fernwerk.cli $(APP)/Contents/Helpers/fernwerk
 	$(CODESIGN) -i de.schreck-thomas.fernwerk.daemon --entitlements Resources/daemon.entitlements $(MACOS)/fernwerkd
 	@if [ -d $(EXT) ]; then $(CODESIGN) --entitlements Resources/provider.entitlements $(EXT); fi
+	# Sparkle, re-signed inside out with the same Developer ID (so library
+	# validation stays on); the downloader keeps its own entitlements.
+	mkdir -p $(APP)/Contents/Frameworks
+	ditto $(SPARKLE) $(APP)/Contents/Frameworks/Sparkle.framework
+	$(CODESIGN) $(SPARKLE_B)/XPCServices/Installer.xpc
+	$(CODESIGN) --preserve-metadata=entitlements $(SPARKLE_B)/XPCServices/Downloader.xpc
+	$(CODESIGN) $(SPARKLE_B)/Autoupdate
+	$(CODESIGN) $(SPARKLE_B)/Updater.app
+	$(CODESIGN) $(APP)/Contents/Frameworks/Sparkle.framework
 	$(CODESIGN) $(APP)
 	codesign --verify --deep --strict $(APP)
 	@echo "→ $(APP) $(VERSION)"
@@ -88,6 +107,8 @@ provider:
 # to the terminal).
 install-app: app
 	mkdir -p $(INSTALL_DIR)
+	# A running menu bar app would keep the old code; `open` does not restart it.
+	-osascript -e 'quit app id "de.schreck-thomas.fernwerk"'
 	rm -rf $(INSTALL_DIR)/Fernwerk.app
 	ditto $(APP) $(INSTALL_DIR)/Fernwerk.app
 	# Replacing the bundle unregisters the extension; register it again.
@@ -100,8 +121,9 @@ install-app: app
 # protected release environment follows once the GitHub repository exists.
 dist: app
 	@test -n "$(NOTARIZE)" || { echo 'make dist: set NOTARY_PROFILE (notarytool keychain profile)'; exit 2; }
+	@if [ "$(UPDATES)" = 1 ] && [ "$(BUILD)" = 1 ]; then echo 'make dist UPDATES=1: set BUILD above the last release (Sparkle compares it)'; exit 2; fi
 	rm -rf .build/dist && mkdir -p .build/dist/dmg
-	rm -f dist/Fernwerk-*.dmg dist/Fernwerk-*.zip dist/SHA256SUMS
+	rm -f dist/Fernwerk-*.dmg dist/Fernwerk-*.zip dist/SHA256SUMS dist/appcast.xml
 	$(NOTARIZE) $(APP)
 	ditto -c -k --keepParent $(APP) dist/Fernwerk-$(VERSION).zip
 	cp -R $(APP) .build/dist/dmg/ && ln -s /Applications .build/dist/dmg/Applications
@@ -112,6 +134,22 @@ dist: app
 	spctl --assess --type execute -v $(APP)
 	cd dist && shasum -a 256 Fernwerk-$(VERSION).dmg Fernwerk-$(VERSION).zip > SHA256SUMS
 	@cat dist/SHA256SUMS
+	# Sparkle appcast for the release (attached as appcast.xml; SUFeedURL
+	# reads releases/latest/download/appcast.xml).
+	$(if $(filter 1,$(UPDATES)),scripts/appcast.sh "$(VERSION)" "$(BUILD)" dist/Fernwerk-$(VERSION).zip \
+		"https://github.com/thomas-schreck/fernwerk/releases/download/v$(VERSION)/Fernwerk-$(VERSION).zip" dist/appcast.xml)
+
+# App icon from Resources/icon/logo.swift (as in hexwerk); the result is
+# committed, so `make app` does not need it.
+icon:
+	rm -rf .build/icon && mkdir -p .build/icon/AppIcon.iconset
+	swiftc -O Resources/icon/logo.swift -o .build/icon/logo
+	for s in 16 32 128 256 512; do \
+		.build/icon/logo $$s .build/icon/AppIcon.iconset/icon_$${s}x$${s}.png; \
+		.build/icon/logo $$((s*2)) .build/icon/AppIcon.iconset/icon_$${s}x$${s}@2x.png; \
+	done
+	iconutil -c icns .build/icon/AppIcon.iconset -o Resources/AppIcon.icns
+	.build/icon/logo 192 Resources/icon/README-icon.png
 
 clean:
 	swift package clean

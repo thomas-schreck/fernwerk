@@ -65,6 +65,7 @@ milestone report.
 | macOS | 27 only; Swift 6 language mode; Command Line Tools, no Xcode (D1, D7) |
 | Signing | Developer ID, Team `BZ2FAUGS9B` |
 | Distribution | Open source on GitHub, signed and notarized download |
+| Updates | Sparkle, as in hexwerk and lesewerk (owner decision 2026-12-17, D24) |
 | Testing | Integration tests against `FERNWERK_TEST_HOST`, as app tests (D10) |
 | Language | Code, comments, docs, commits in English |
 | Process | Direct commits on `main` until v0.1, then issues and pull requests (D9) |
@@ -75,7 +76,7 @@ milestone report.
 - Password or keyboard-interactive authentication (BatchMode only)
 - Own SSH or crypto code, key storage, known_hosts handling
 - Polling, server-side watchers
-- Auto-update (Sparkle), Mac App Store, Homebrew
+- Mac App Store, Homebrew (Sparkle updates were added later, D24)
 - Finder Sync badges, context menus, server-side thumbnails
 - Starting applications from a mount (package directories are hidden)
 - Windows, Linux, iOS
