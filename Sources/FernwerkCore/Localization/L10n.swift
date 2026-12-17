@@ -34,7 +34,7 @@ public enum L10n {
         identifier.lowercased().hasPrefix("de") ? .de : .en
     }
 
-    static let tables: [Language: [String: String]] = [.de: deCore]
+    static let tables: [Language: [String: String]] = [.de: deCore.merging(deApp) { a, _ in a }]
 
     public static func translate(_ key: String) -> String {
         tables[language]?[key] ?? key

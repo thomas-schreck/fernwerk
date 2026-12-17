@@ -250,6 +250,48 @@ extension SFTPClient {
 
     /// Runs `chunkWork` for consecutive ranges of `total`, up to
     /// `transferWindow` at a time, and checks for cancellation between them.
+    /// Plan 9.8: one range of a file whose size and mtime must still be
+    /// `expected` (the version the system asked for), written at the same
+    /// offsets into `sink`. Checked with FSTAT before and after.
+    public func downloadRange(
+        _ path: String, offset: UInt64, length: UInt64, expectedSize: UInt64, expectedMtime: UInt64,
+        to sink: some DataSink, control: TransferControl = TransferControl()
+    ) async throws -> Attributes {
+        try await withTransferSlot {
+            guard try await lstat(path).type == .file else { throw SFTPError.refused("not a regular file") }
+            let handle = try await open(path, flags: .read)
+            do {
+                let before = try await fstat(handle)
+                guard before.type == .file, let size = before.size else { throw SFTPError.refused("not a regular file") }
+                guard size == expectedSize, before.mtime.map(UInt64.init) == expectedMtime, offset <= size else {
+                    throw SFTPError.changedDuringTransfer
+                }
+                let total = min(length, size - offset)
+                let counter = ProgressCounter(total: total, report: control.progress)
+                try await pipelined(total: total, chunk: server?.maxReadLength ?? 32 * 1024, control: control) { rel, count in
+                    var got = 0
+                    while got < count {
+                        let at = offset + rel + UInt64(got)
+                        guard let bytes = try await self.read(handle, offset: at, length: count - got) else {
+                            throw SFTPError.changedDuringTransfer
+                        }
+                        guard !bytes.isEmpty else { throw SFTPError.protocolViolation("empty DATA") }
+                        try sink.write(bytes, at: at)
+                        got += bytes.count
+                        counter.add(bytes.count)
+                    }
+                }
+                let after = try await fstat(handle)
+                guard after.size == before.size, after.mtime == before.mtime else { throw SFTPError.changedDuringTransfer }
+                try await close(handle)
+                return after
+            } catch {
+                try? await close(handle)
+                throw error
+            }
+        }
+    }
+
     func pipelined(
         total: UInt64, chunk: Int, control: TransferControl,
         _ chunkWork: @escaping @Sendable (_ offset: UInt64, _ length: Int) async throws -> Void

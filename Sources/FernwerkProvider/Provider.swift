@@ -14,6 +14,8 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
     let log = Logger(subsystem: "de.schreck-thomas.fernwerk", category: "provider")
     private let lock = NSLock()
     private var lastListing: [String: ContinuousClock.Instant] = [:]
+    /// Per item: where the last range ended and the next read-ahead.
+    private var sequential: [String: (end: Int, readAhead: UInt64)] = [:]
     private var readOnly = false
 
     required init(domain: NSFileProviderDomain) {
@@ -54,6 +56,25 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
             return readOnly != me.readOnly
         }
         if changed { signal(ItemDatabase.rootID) }
+    }
+
+    func readAhead(for id: String, at r: NSRange) -> UInt64 {
+        lock.withLock {
+            guard let s = sequential[id], r.location >= s.end - Int(Self.minReadAhead), r.location <= s.end else {
+                return Self.minReadAhead
+            }
+            return s.readAhead
+        }
+    }
+
+    /// `used`: the read-ahead this range was fetched with; a jump elsewhere
+    /// started again at the minimum.
+    func finishedRange(_ id: String, _ r: NSRange, used: UInt64) {
+        lock.withLock {
+            let grown = min(used * 4, Self.maxReadAhead)
+            if sequential.count > 64 { sequential.removeAll() }
+            sequential[id] = (r.location + r.length, grown)
+        }
     }
 
     func item(_ row: ItemDatabase.Row) -> NSFileProviderItem {

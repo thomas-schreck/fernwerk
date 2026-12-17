@@ -11,8 +11,11 @@ public struct ClientConfiguration: Sendable {
     public var dataTimeout: Duration = .seconds(60)
     public var connectTimeout: Duration = .seconds(120)
     public var maxEntriesPerFolder = 100_000
-    /// Requests in flight per transfer.
-    public var transferWindow = 16
+    /// Requests in flight per transfer; `maxDataInFlight` caps all
+    /// transfers of a mount together. 48 × 255 KiB keeps a link with 50 ms
+    /// round trips busy at about 240 MB/s; 16 fell 25 % short of the sftp
+    /// CLI on the test link (D21).
+    public var transferWindow = 48
     public var maxTransfers = 4
     public var maxRecursiveDeleteEntries = 10_000
     /// Watchdog period; tests shorten it together with the timeouts.

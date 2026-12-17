@@ -87,11 +87,25 @@ public struct TransferRequest: Codable, Sendable {
     public var path: String
     public var transferID: String
     public var replacing: Bool
-    public init(mount: String, path: String, transferID: String, replacing: Bool = false) {
+    /// Downloads only: one range of the file at this version (plan 9.8).
+    public var range: ByteRange?
+    public init(mount: String, path: String, transferID: String, replacing: Bool = false, range: ByteRange? = nil) {
         self.mount = mount
         self.path = path
         self.transferID = transferID
         self.replacing = replacing
+        self.range = range
+    }
+}
+
+public struct ByteRange: Codable, Sendable, Equatable {
+    public var offset: UInt64
+    public var length: UInt64
+    public var expected: WorkerVersion
+    public init(offset: UInt64, length: UInt64, expected: WorkerVersion) {
+        self.offset = offset
+        self.length = length
+        self.expected = expected
     }
 }
 

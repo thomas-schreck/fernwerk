@@ -11,8 +11,14 @@ REL     := .build/release
 SIGN_ID ?=
 CODESIGN = codesign --force --timestamp --options runtime --sign "$(SIGN_ID)"
 INSTALL_DIR ?= $(HOME)/Applications
+# Notarization (`make dist`): a notarytool keychain profile (NOTARY_PROFILE),
+# or the App Store Connect API key in NOTARY_KEY_PATH, NOTARY_KEY_ID and
+# NOTARY_ISSUER_ID. Without either, nothing is notarized (sibling copy).
+NOTARY_PROFILE ?=
+export NOTARY_PROFILE
+NOTARIZE := $(if $(or $(NOTARY_PROFILE),$(NOTARY_KEY_PATH)),scripts/notarize.sh)
 
-.PHONY: test test-asan build coverage format lint clean app install-app check-sign
+.PHONY: test test-asan build coverage format lint clean app install-app check-sign dist
 
 test:
 	swift test
@@ -88,6 +94,24 @@ install-app: app
 	pluginkit -a $(INSTALL_DIR)/Fernwerk.app/Contents/PlugIns/FernwerkProvider.appex
 	open $(INSTALL_DIR)/Fernwerk.app
 	-launchctl kickstart -k gui/$$(id -u)/de.schreck-thomas.fernwerk.daemon
+
+# Release artifacts (plan 13): the app notarized and stapled before packing,
+# then ZIP and DMG (signed, notarized, stapled) and SHA256SUMS. CI with the
+# protected release environment follows once the GitHub repository exists.
+dist: app
+	@test -n "$(NOTARIZE)" || { echo 'make dist: set NOTARY_PROFILE (notarytool keychain profile)'; exit 2; }
+	rm -rf .build/dist && mkdir -p .build/dist/dmg
+	rm -f dist/Fernwerk-*.dmg dist/Fernwerk-*.zip dist/SHA256SUMS
+	$(NOTARIZE) $(APP)
+	ditto -c -k --keepParent $(APP) dist/Fernwerk-$(VERSION).zip
+	cp -R $(APP) .build/dist/dmg/ && ln -s /Applications .build/dist/dmg/Applications
+	hdiutil create -quiet -volname "Fernwerk $(VERSION)" -srcfolder .build/dist/dmg -ov -format UDZO dist/Fernwerk-$(VERSION).dmg
+	codesign --force --sign "$(SIGN_ID)" --timestamp dist/Fernwerk-$(VERSION).dmg
+	$(NOTARIZE) dist/Fernwerk-$(VERSION).dmg
+	spctl --assess --type open --context context:primary-signature -v dist/Fernwerk-$(VERSION).dmg
+	spctl --assess --type execute -v $(APP)
+	cd dist && shasum -a 256 Fernwerk-$(VERSION).dmg Fernwerk-$(VERSION).zip > SHA256SUMS
+	@cat dist/SHA256SUMS
 
 clean:
 	swift package clean

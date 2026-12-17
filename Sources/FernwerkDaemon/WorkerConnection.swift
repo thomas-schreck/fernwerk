@@ -261,6 +261,7 @@ public final class WorkerConnection: @unchecked Sendable {
         case (.list, .entries): return true
         case (.lstat, .entry), (.mkdir, .entry), (.rename, .entry): return true
         case (.download, .entry), (.download, .progress): return true
+        case (.readRange, .entry), (.readRange, .progress): return true
         case (.upload, .entry), (.upload, .progress), (.upload, .temporaryCreated), (.upload, .temporaryOwner),
             (.upload, .temporaryRemoved):
             return true

@@ -232,7 +232,13 @@ final class FilesService: NSObject, FilesXPC, @unchecked Sendable {
                 let entry =
                     upload
                     ? try await session.upload(from: fd, to: request.path, replacing: request.replacing, progress: report)
-                    : try await session.download(request.path, to: fd, progress: report)
+                    : try await {
+                        if let r = request.range {
+                            return try await session.readRange(
+                                request.path, to: fd, offset: r.offset, length: r.length, expected: r.expected, progress: report)
+                        }
+                        return try await session.download(request.path, to: fd, progress: report)
+                    }()
                 withExtendedLifetime(handle) {}
                 reply(XPCCoding.encode(entry), nil)
             } catch let e as RemoteError {

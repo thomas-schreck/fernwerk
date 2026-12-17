@@ -335,3 +335,44 @@ Owner decision (2026-12-16): A2 to A6, A8, A10 to A12 of
   above; V2 (no dataless directory loop, enumeration works) and V6
   (refresh on open) passed. Cancel in the Finder is still to be checked by
   hand.
+
+## D20 — M4 and M5 notes (2026-12-17)
+
+- M4 acceptance (live against the test host): 5 GiB copied into the
+  mount, SHA-256 of the server copy matches; the temporary file is
+  `-rw-------` while it is written; a new file ends up 0644, an edited
+  `0755` file keeps 0755; killing the worker during an upload leaves no
+  partial target, the orphaned temporary file is removed on reconnect and
+  the system's retry completes with a matching checksum; V4 see D19.
+- The menu bar app uses AppKit (`NSStatusItem`, `NSMenu`) instead of
+  SwiftUI's `MenuBarExtra`: the Command Line Tools have no SwiftUI macro
+  plugins (`@State`, `@Observable` do not compile). The menu is built when
+  it opens from one status call; no timers.
+- "Run doctor" writes a script into a new 0700 directory under the user's
+  temporary folder and opens it with Terminal; the mount name is a
+  separate single-quoted argument after `--`.
+- `fernwerk open` finds the domain folder by its
+  `com.apple.file-provider-domain-id` attribute: the system names the
+  folder (`Fernwerk-FernwerkTest` for the label "Fernwerk Test"), so the
+  old label match never worked. The menu uses `getUserVisibleURL`.
+- `fernwerk version` added (plan 10.1); the version is read from the
+  enclosing app's Info.plist.
+
+## D21 — M6 notes (2026-12-17)
+
+- Partial reads (plan 9.8): a new worker request `readRange` reads one
+  range of a file at the version the system asked for (size and mtime
+  checked with FSTAT before and after) and writes it at its own offsets
+  into a sparse file. Acceptance: the last 4 KiB of a 2 GiB log on the
+  server came in 0.9 s with matching bytes; the local file used 16 KB.
+- Read-ahead starts at 1 MiB and grows fourfold up to 256 MiB while a
+  reader goes through the file in order. With a fixed 1 MiB a sequential
+  read ran at about 1 MB/s, because each range costs LSTAT, OPEN and FSTAT
+  round trips; with growth a 256 MiB file needs five ranges.
+- Throughput (test link, noisy, about 25 MB/s): 1 GiB in 47 s through
+  Fernwerk, 39 s and 43 s with `sftp get` right before and after (about
+  15 % slower, within the 20 % of M6). The per-transfer request window was
+  raised from 16 to 48 (the mount-wide cap of 56 data requests, plan 7.3,
+  is unchanged); on this link it made little difference.
+- Quick Look itself was not driven by hand; the acceptance used a reader
+  that reads only the tail, which is what Quick Look does for a large log.

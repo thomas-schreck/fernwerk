@@ -92,6 +92,9 @@ public enum WorkerRequest: Sendable, Equatable {
     case cancel(target: UInt32)
     /// Leftover temporary files of earlier sessions (plan 7.6).
     case cleanTemporary(paths: [String: UInt32])
+    /// One range of a file of version `expected`, with the destination
+    /// descriptor (plan 9.8).
+    case readRange(path: String, offset: UInt64, length: UInt64, expected: WorkerVersion)
 
     var kind: UInt8 {
         switch self {
@@ -106,12 +109,13 @@ public enum WorkerRequest: Sendable, Equatable {
         case .removeTree: 9
         case .cancel: 10
         case .cleanTemporary: 11
+        case .readRange: 12
         }
     }
 
     public var carriesDescriptor: Bool {
         switch self {
-        case .download, .upload: true
+        case .download, .upload, .readRange: true
         default: false
         }
     }
@@ -307,6 +311,11 @@ extension WorkerRequest {
                 w.string(p)
                 w.u32(uid)
             }
+        case .readRange(let p, let offset, let length, let expected):
+            w.string(p)
+            w.u64(offset)
+            w.u64(length)
+            expected.encode(&w)
         }
         return w.bytes
     }
@@ -341,6 +350,9 @@ extension WorkerRequest {
             var paths: [String: UInt32] = [:]
             for _ in 0 ..< n { paths[try r.string(max: max)] = try r.u32() }
             request = .cleanTemporary(paths: paths)
+        case 12:
+            request = .readRange(
+                path: try r.string(max: max), offset: try r.u64(), length: try r.u64(), expected: try WorkerVersion.decode(&r))
         default: throw ProtocolViolation("unknown request \(kind)")
         }
         try r.expectEnd()

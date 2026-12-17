@@ -147,6 +147,12 @@ public final class Worker: @unchecked Sendable {
         case .download(let path):
             let attrs = try await client.download(path, to: FileDescriptorIO(fd: descriptor!), control: control(for: id))
             return .entry(Self.entry(attrs))
+        case .readRange(let path, let offset, let length, let expected):
+            guard expected.type == .file else { throw SFTPError.refused("not a regular file") }
+            let attrs = try await client.downloadRange(
+                path, offset: offset, length: length, expectedSize: expected.size, expectedMtime: expected.mtime,
+                to: FileDescriptorIO(fd: descriptor!), control: control(for: id))
+            return .entry(Self.entry(attrs))
         case .upload(let path, let replacing):
             let attrs = try await client.upload(
                 from: FileDescriptorIO(fd: descriptor!), to: path, replacing: replacing, control: control(for: id)

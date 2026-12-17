@@ -77,6 +77,20 @@ public actor MountSession {
         return try entry(reply, at: parts)
     }
 
+    /// Plan 9.8: one range of a file at the version the system asked for.
+    public func readRange(
+        _ path: String, to fd: Int32, offset: UInt64, length: UInt64, expected: WorkerVersion,
+        progress: @escaping @Sendable (UInt64, UInt64) -> Void
+    ) async throws(RemoteError) -> RemoteEntry {
+        let parts = try components(path)
+        try Self.requireRegularFile(fd)
+        let reply = try await call(
+            descriptor: fd,
+            interim: { r in if case .progress(let d, let t) = r { progress(d, t) } }
+        ) { root in .readRange(path: PathPolicy.join(root: root, parts), offset: offset, length: length, expected: expected) }
+        return try entry(reply, at: parts)
+    }
+
     public func upload(
         from fd: Int32, to path: String, replacing: Bool, progress: @escaping @Sendable (UInt64, UInt64) -> Void
     ) async throws(RemoteError) -> RemoteEntry {

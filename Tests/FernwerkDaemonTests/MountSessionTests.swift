@@ -143,6 +143,35 @@ func waitUntilGone(_ pid: pid_t) async {
         #expect(try FileManager.default.contentsOfDirectory(atPath: m.root) == ["big.txt"])
     }
 
+    /// Plan 9.8: a range lands at its own offsets; a changed file (other
+    /// version) is refused.
+    @Test func readsOneRangeAtItsVersion() async throws {
+        let m = try LocalMount.start()
+        defer { Task { await m.stop() } }
+        let text = (0 ..< 50_000).map { String($0 % 10) }.joined()
+        try m.write("log.txt", text)
+        let e = try await m.session.stat("log.txt")
+        let (dst, dstPath) = try localFile()
+        defer {
+            close(dst)
+            unlink(dstPath)
+        }
+        let got = try await m.session.readRange("log.txt", to: dst, offset: 40_000, length: 4096, expected: e.version) { _, _ in }
+        #expect(got.size == 50_000)
+        let data = try Data(contentsOf: URL(fileURLWithPath: dstPath))
+        #expect(data.count == 44_096)
+        #expect(data.prefix(40_000).allSatisfy { $0 == 0 })  // sparse before the range
+        #expect(String(decoding: data.suffix(4096), as: UTF8.self) == String(Array(text)[40_000 ..< 44_096]))
+        // Past the end: only what exists.
+        _ = try await m.session.readRange("log.txt", to: dst, offset: 49_000, length: 1 << 20, expected: e.version) { _, _ in }
+        #expect(try Data(contentsOf: URL(fileURLWithPath: dstPath)).count == 50_000)
+        // Another version: refused.
+        let stale = WorkerVersion(type: .file, size: 49_999, mtime: e.mtime)
+        await #expect(throws: RemoteError.self) {
+            try await m.session.readRange("log.txt", to: dst, offset: 0, length: 10, expected: stale) { _, _ in }
+        }
+    }
+
     @Test func refusesNonRegularLocalDescriptor() async throws {
         let m = try LocalMount.start()
         defer { Task { await m.stop() } }

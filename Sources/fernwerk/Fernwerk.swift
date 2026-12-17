@@ -9,8 +9,8 @@ struct Fernwerk: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "fernwerk",
         abstract: "Remote folders over SFTP in the Finder.",
-        version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
-        subcommands: [Status.self, Reload.self, Refresh.self, Doctor.self, Open.self, Log.self, InstallCLI.self])
+        version: Version.appVersion,
+        subcommands: [Status.self, Reload.self, Refresh.self, Doctor.self, Open.self, Log.self, Version.self, InstallCLI.self])
 
     /// ArgumentParser exits 64 on usage errors; the plan says 2.
     static func main() {
@@ -130,11 +130,18 @@ struct Open: ParsableCommand {
         guard let m = s.mounts.first(where: { mount == nil || $0.name == mount }) else {
             fail(L("No mount named %@.", mount ?? "?"))
         }
-        // The domain's folder under ~/Library/CloudStorage carries the
-        // app's display name; Finder resolves it through LaunchServices.
+        // The domain's folder under ~/Library/CloudStorage is named by the
+        // system; it carries the domain identifier in an extended attribute.
         let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/CloudStorage")
         let folders = (try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []
-        guard let folder = folders.first(where: { $0.hasPrefix("Fernwerk") && $0.hasSuffix(m.label) }) else {
+        let wanted = Array("de.schreck-thomas.fernwerk.provider/\(m.name)".utf8)
+        func domainID(_ folder: String) -> [UInt8] {
+            let path = base.appendingPathComponent(folder).path
+            var buffer = [UInt8](repeating: 0, count: 256)
+            let n = getxattr(path, "com.apple.file-provider-domain-id", &buffer, buffer.count, 0, XATTR_NOFOLLOW)
+            return n > 0 ? Array(buffer.prefix(n)) : []
+        }
+        guard let folder = folders.first(where: { domainID($0) == wanted }) else {
             fail(L("The mount %@ is not in the Finder yet.", m.name))
         }
         let p = Process()
@@ -156,6 +163,23 @@ struct Log: ParsableCommand {
         p.arguments = follow ? ["stream", "--predicate", predicate] : ["show", "--last", "1h", "--predicate", predicate]
         try p.run()
         p.waitUntilExit()
+    }
+}
+
+struct Version: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Show the versions of Fernwerk and fernwerkd.")
+
+    /// The CLI lives in Fernwerk.app/Contents/Helpers; the version is the app's.
+    static var appVersion: String {
+        let exe = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        let plist = exe.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
+        let info = NSDictionary(contentsOf: plist)
+        return info?["CFBundleShortVersionString"] as? String ?? "dev"
+    }
+
+    func run() {
+        print("fernwerk \(Self.appVersion)")
+        if let v = try? ControlClient().ping(timeout: 3) { print("fernwerkd \(DisplayPolicy.sanitize(v))") }
     }
 }
 

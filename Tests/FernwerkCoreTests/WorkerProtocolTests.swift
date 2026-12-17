@@ -12,6 +12,7 @@ import Testing
             path: "/i", expected: WorkerVersion(type: .directory, size: 0, mtime: 1),
             known: ["x": WorkerVersion(type: .symlink, size: 1, mtime: 2)]),
         .cancel(target: 9), .cleanTemporary(paths: ["/j/.fernwerk-00.part": 501]),
+        .readRange(path: "/k", offset: 1 << 33, length: 4096, expected: WorkerVersion(type: .file, size: 1 << 34, mtime: 7)),
     ]
 
     static let replies: [WorkerReply] = [
