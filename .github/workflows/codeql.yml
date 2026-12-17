@@ -37,7 +37,11 @@ jobs:
 
       - name: Build
         # CodeQL's tracer runs the build under Rosetta; build for arm64 explicitly.
-        run: swift build --arch arm64
+        # Under the tracer, SwiftPM's manifest sandbox fails: macOS 27 ships
+        # sandbox-exec for arm64 only ("Bad CPU type"). Only this analysis
+        # build goes without it; the manifests are this repository's and the
+        # pinned dependencies' (Package.resolved).
+        run: swift build --arch arm64 --disable-sandbox
 
       - name: Analyze
         uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
