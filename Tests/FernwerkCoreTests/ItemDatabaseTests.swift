@@ -199,6 +199,35 @@ import Testing
         #expect(try db.children(of: root.id, after: "c", limit: 2).map(\.path) == ["d", "f"])
     }
 
+    /// The folder's version (`seen`) ignores only the system's own deletes:
+    /// a new child from the server and a `touch` after a refusal still give
+    /// a new version, so an old delete request is refused (review of D27).
+    @Test func seenIgnoresOnlyOwnDeletes() throws {
+        let (db, _) = try database()
+        let root = try #require(try db.row(id: ItemDatabase.rootID))
+        try db.applyListing(folder: root, entries: [dir("f")], now: 1)
+        var f = try #require(try db.row(path: "f"))
+        try db.applyListing(folder: f, entries: [file("a"), file("b")], now: 2)
+        f = try #require(try db.row(path: "f"))
+        let a = try #require(try db.row(path: "f/a"))
+
+        try db.remove(id: a.id, own: true)
+        let afterOwn = try #require(try db.row(path: "f"))
+        #expect(afterOwn.seen == f.seen)
+        #expect(afterOwn.tree > f.tree)  // a listing in flight is still stale
+
+        try db.applyListing(folder: afterOwn, entries: [file("b"), file("new")], now: 3)
+        let afterServer = try #require(try db.row(path: "f"))
+        #expect(afterServer.seen > afterOwn.seen)
+
+        try db.touch(id: f.id)
+        #expect(try #require(try db.row(path: "f")).seen > afterServer.seen)
+
+        let b = try #require(try db.row(path: "f/b"))
+        try db.remove(id: b.id)
+        #expect(try #require(try db.row(path: "f")).seen > afterServer.seen + 1)
+    }
+
     @Test func typeChangeIsDeletePlusInsert() throws {
         let (db, _) = try database()
         let root = try #require(try db.row(id: ItemDatabase.rootID))

@@ -51,6 +51,13 @@ import Testing
         #expect(rejection("a\u{FE0F}b") == .bidiOrInvisible)
         #expect(rejection("love \u{2764}\u{FE0F}.txt") == nil)
         #expect(rejection("Grüße 日本語 ½.txt") == nil)
+        // Japanese variation sequences and the three tag flags are visible.
+        #expect(rejection("\u{845B}\u{E0100}.txt") == nil)
+        #expect(rejection("\u{8FBB}\u{FE00}") == nil)
+        #expect(rejection("x\u{E0100}") == .bidiOrInvisible)
+        let scotland = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}"
+        #expect(rejection("Urlaub \(scotland).jpg") == nil)
+        #expect(rejection("\u{1F3F4}\u{E0068}\u{E0069}\u{E007F}") == .bidiOrInvisible)  // hidden "hi"
         #expect(DisplayPolicy.sanitize("a\u{3164}b") == "a\\u{3164}b")
     }
 

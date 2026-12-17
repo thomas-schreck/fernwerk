@@ -29,6 +29,10 @@ extension SFTPClient {
         while next < directories.count {
             let dir = directories[next]
             for entry in try await listDirectory(dir.path) {
+                // "/" stands for a name too long to keep (Operations): a
+                // refusal, so the folder is put back, like any other name it
+                // cannot delete safely.
+                if entry.name == [0x2F] { throw SFTPError.refused("name too long") }
                 guard let name = entry.nameString, Self.isPlainName(name) else {
                     throw SFTPError.protocolViolation("unsafe name in listing")
                 }

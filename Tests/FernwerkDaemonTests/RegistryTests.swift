@@ -58,6 +58,7 @@ final class RecordingDomains: DomainManaging, @unchecked Sendable {
             .write(to: dir.appendingPathComponent("activated.json"))
         #expect(MountRegistry.loadActivated(dir) == ["fine": .init(alias: "host", target: nil)])
 
+        try Data(#"{"mounts":[]}"#.utf8).write(to: dir.appendingPathComponent("settings.json"))
         let domains = RecordingDomains()
         let r = registry(dir, domains) { _ in nil }
         await r.load(activateAll: false)
@@ -117,6 +118,57 @@ final class RecordingDomains: DomainManaging, @unchecked Sendable {
         #expect(await r.load(activateAll: true).activated.isEmpty)
         #expect(await !r.isActive("a"))
         #expect(await !r.isActive("b"))
+    }
+
+    /// A proxy only in some networks (Match exec) makes the mount wait; it
+    /// does not remove it (review of D27).
+    @Test func proxyLaterKeepsTheMount() async throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data(#"{"mounts":[{"name":"a","host":"hosta"}]}"#.utf8).write(to: dir.appendingPathComponent("settings.json"))
+        let output = Locked("user alice\nhostname h1.example\nport 22\n")
+        let domains = RecordingDomains()
+        let r = registry(dir, domains) { _ in output.value }
+        #expect(await r.load(activateAll: true).activated == ["a"])
+        output.value = "user alice\nhostname h1.example\nport 22\nproxyjump bastion\n"
+        await r.load(activateAll: false)
+        #expect(await !r.isActive("a"))
+        #expect(domains.removed.isEmpty)
+        output.value = "user alice\nhostname h1.example\nport 22\n"
+        await r.load(activateAll: false)
+        #expect(await r.isActive("a"))
+    }
+
+    /// After a reload that accepts a new target, the session expects it.
+    @Test func reloadRenewsTheSession() async throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data(#"{"mounts":[{"name":"a","host":"hosta"}]}"#.utf8).write(to: dir.appendingPathComponent("settings.json"))
+        let output = Locked("user alice\nhostname h1.example\nport 22\n")
+        let r = registry(dir, RecordingDomains()) { _ in output.value }
+        await r.load(activateAll: true)
+        let first = try await r.session("a")
+        output.value = "user alice\nhostname h2.example\nport 22\n"
+        await r.load(activateAll: true)
+        let second = try await r.session("a")
+        #expect(first !== second)
+        #expect(await second.expectedTarget == "alice@h2.example:22")
+    }
+
+    /// An editor that deletes and rewrites the file must not remove every
+    /// domain.
+    @Test func missingConfigKeepsActiveMounts() async throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("settings.json")
+        try Data(#"{"mounts":[{"name":"a","host":"hosta"}]}"#.utf8).write(to: file)
+        let domains = RecordingDomains()
+        let r = registry(dir, domains) { _ in "user alice\nhostname h1.example\nport 22\n" }
+        await r.load(activateAll: true)
+        try FileManager.default.removeItem(at: file)
+        #expect(await r.load(activateAll: false).error != nil)
+        #expect(domains.removed.isEmpty)
+        #expect(await r.isActive("a"))
     }
 
     /// The session checks the target again right before it connects.

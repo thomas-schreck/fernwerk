@@ -420,6 +420,7 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
         let transferID = UUID().uuidString
         let client = self.client
         progress.cancellationHandler = { client.cancel(transferID) }
+        let localTime = (itemTemplate.contentModificationDate ?? nil).map { UInt64(max(0, $0.timeIntervalSince1970)) }
         Task {
             do {
                 // Creating never replaces anything on the server (plan 9.7):
@@ -465,11 +466,13 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
                     let existing = try await self.stat(finalPath)
                     guard existing.kind == (isFolder ? .directory : .file) else { throw NSFileProviderError(.filenameCollision) }
                     // Taking the server's file replaces the local one. Only
-                    // when they are the same size; otherwise a collision, so
-                    // the system keeps the local copy under a new name and
-                    // uploads it (audit C10).
-                    if !isFolder, let url, Self.fileSize(url) != existing.size {
-                        throw NSFileProviderError(.filenameCollision)
+                    // when size and modification time agree; otherwise a
+                    // collision, so the system keeps the local copy under a
+                    // new name and uploads it (audit C10, review of D27).
+                    if !isFolder, let url {
+                        if Self.fileSize(url) != existing.size || localTime != existing.mtime {
+                            throw NSFileProviderError(.filenameCollision)
+                        }
                     }
                     entry = existing
                     takenFromServer = !isFolder
@@ -595,15 +598,13 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
         // request is refused as well.
         let confirmed = confirmedAnchor()
         var versionMatched = false
-        // The tree counter is left out of this comparison: `rm -rf` deletes
-        // the children first, each raising the folder's counter, and then
-        // the folder with the version it had before. That every change in
-        // the subtree reached the system is what `confirmed` checks (D27).
+        // A folder's version carries `seen`, which the system's own deletes
+        // below it do not raise: `rm -rf` deletes the children first and
+        // then the folder with the version from before (D27).
         let plan = try? db.deletionPlan(id: id, confirmed: confirmed) { r in
             let current = Item(r, readOnly: false, rootName: "").itemVersion
             versionMatched =
-                version.contentVersion == current.contentVersion
-                && Item.withoutTree(version.metadataVersion) == Item.withoutTree(current.metadataVersion)
+                version.contentVersion == current.contentVersion && version.metadataVersion == current.metadataVersion
             return versionMatched
         }
         guard let (row, below) = plan else {
@@ -638,11 +639,11 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
                 let path = row.path
                 let request = RemoveRequest(mount: mount, path: path, expected: row.entry.version, known: known)
                 _ = try await client.call(Int.self) { s, r in s.remove(XPCCoding.encode(request) ?? Data(), reply: r) }
-                try db.remove(id: row.id)
+                try db.remove(id: row.id, own: true)
                 done.call(nil)
                 signalWorkingSetSoon()
             } catch let e as RemoteError where e.code == .noSuchItem {
-                try? db.remove(id: row.id)
+                try? db.remove(id: row.id, own: true)
                 done.call(nil)
                 signalWorkingSetSoon()
             } catch let e as RemoteError where [.refused, .permissionDenied, .deletionRejected].contains(e.code) {

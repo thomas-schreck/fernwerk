@@ -26,6 +26,12 @@ public final class ItemDatabase: @unchecked Sendable {
         /// Folders: raised whenever anything below them changes, so a
         /// folder's version names the whole subtree the system was shown.
         public var tree: Int64 = 0
+        /// Folders: like `tree`, but not raised by the system's own accepted
+        /// deletes below them. This is what the folder's version carries:
+        /// `rm -rf` deletes the children and then the folder with the
+        /// version from before, while a new child from the server or a
+        /// `touch` must still give a new version (D27, review of D27).
+        public var seen: Int64 = 0
         /// Anchor of the last change logged for this item.
         public var changedAt: Int64 = 0
 
@@ -84,6 +90,11 @@ public final class ItemDatabase: @unchecked Sendable {
         // system sees every item twice under the same name.
         let columns = try query("PRAGMA table_info(items)", [], { $0.text(1) ?? "" })
         if !columns.contains("tree") { try exec("ALTER TABLE items ADD COLUMN tree INTEGER NOT NULL DEFAULT 0") }
+        if !columns.contains("seen") {
+            // Starts equal to `tree`, so no version changes by the migration.
+            try exec("ALTER TABLE items ADD COLUMN seen INTEGER NOT NULL DEFAULT 0")
+            try exec("UPDATE items SET seen = tree")
+        }
         if !columns.contains("changed_at") {
             try exec("ALTER TABLE items ADD COLUMN changed_at INTEGER NOT NULL DEFAULT 0")
         }
@@ -310,15 +321,16 @@ public final class ItemDatabase: @unchecked Sendable {
         }
     }
 
-    /// Removes an item and its descendants.
-    public func remove(id: String) throws {
+    /// Removes an item and its descendants. `own`: the system's own delete,
+    /// which it knows of, so the folders above keep their `seen`.
+    public func remove(id: String, own: Bool = false) throws {
         try locked {
             try transaction {
                 guard id != Self.rootID,
                     let r = try query("SELECT \(Self.columns) FROM items WHERE id = ?", [.text(id)], Self.decodeRow).first
                 else { return }
                 try deleteUnlocked(r)
-                try bumpUnlocked(r.parentID)
+                try bumpUnlocked(r.parentID, seen: !own)
             }
         }
     }
@@ -430,10 +442,12 @@ public final class ItemDatabase: @unchecked Sendable {
 
     /// Raises `tree` of a folder and all its ancestors and reports them as
     /// updated.
-    private func bumpUnlocked(_ folderID: String) throws {
+    private func bumpUnlocked(_ folderID: String, seen: Bool = true) throws {
         var id = folderID
         for _ in 0 ..< 4096 {
-            try run("UPDATE items SET tree = tree + 1 WHERE id = ?", [.text(id)])
+            try run(
+                seen ? "UPDATE items SET tree = tree + 1, seen = seen + 1 WHERE id = ?" : "UPDATE items SET tree = tree + 1 WHERE id = ?",
+                [.text(id)])
             guard let parent = try query("SELECT parent_id FROM items WHERE id = ?", [.text(id)], { $0.text(0) }).first ?? nil
             else { return }
             try logChange(id: id, parentID: parent, kind: 1)
@@ -463,7 +477,7 @@ public final class ItemDatabase: @unchecked Sendable {
         }
     }
 
-    static let columns = "id, path, parent_id, type, size, mtime, mode, link_target, listed_at, tree, changed_at"
+    static let columns = "id, path, parent_id, type, size, mtime, mode, link_target, listed_at, tree, changed_at, seen"
 
     static func decodeRow(_ s: Statement) -> Row {
         let kind: RemoteEntry.Kind =
@@ -475,7 +489,7 @@ public final class ItemDatabase: @unchecked Sendable {
         return Row(
             id: s.text(0) ?? "", path: s.text(1) ?? "", parentID: s.text(2) ?? "", kind: kind, size: UInt64(max(0, s.int(4))),
             mtime: UInt64(max(0, s.int(5))), mode: UInt32(truncatingIfNeeded: s.int(6)), linkTarget: s.text(7),
-            listedAt: s.isNull(8) ? nil : s.int(8), tree: s.int(9), changedAt: s.int(10))
+            listedAt: s.isNull(8) ? nil : s.int(8), tree: s.int(9), seen: s.int(11), changedAt: s.int(10))
     }
 
     // MARK: SQLite

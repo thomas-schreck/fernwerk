@@ -267,11 +267,18 @@ public final class WorkerConnection: @unchecked Sendable {
                 p.listed += list.count
                 guard p.listed <= 100_000 else { throw ProtocolViolation("listing above 100000 entries") }
             case .temporaryCreated, .temporaryOwner, .temporaryRemoved:
-                // An upload makes a few temporary files; cleaning up after a
-                // crash may remove many, one event each.
-                guard case .upload = p.request else { break }
                 p.temporaryEvents += 1
-                guard p.temporaryEvents <= 64 else { throw ProtocolViolation("too many temporary file events") }
+                switch (p.request, reply) {
+                case (.upload, _):
+                    // An upload makes a few temporary files.
+                    guard p.temporaryEvents <= 64 else { throw ProtocolViolation("too many temporary file events") }
+                case (.cleanTemporary(let paths), .temporaryRemoved(let path)):
+                    // Only the files asked for, each once at most (review of D27).
+                    guard paths[path] != nil, p.temporaryEvents <= paths.count else {
+                        throw ProtocolViolation("unexpected temporary file removed")
+                    }
+                default: break
+                }
             default: break
             }
             if movesOn { p.lastFrame = .now }

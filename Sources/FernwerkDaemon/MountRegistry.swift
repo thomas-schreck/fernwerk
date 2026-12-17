@@ -32,8 +32,9 @@ public actor MountRegistry {
         public var mount: Mount
         public var effective: SSHEffectiveConfig?
         public var aliasError: String?
-        /// `ssh -G` itself failed; the alias was not judged.
-        public var sshFailed = false
+        /// Unusable for now, but no reason to remove the mount: `ssh -G`
+        /// failed, or a proxy or no target in this network.
+        public var keepsActivation = false
     }
 
     let settingsFile: URL
@@ -68,8 +69,14 @@ public actor MountRegistry {
     public func load(activateAll: Bool) async -> ReloadResult {
         let settings: Settings
         do {
-            // No config file: nothing configured.
             guard let data = try ConfigParser.readFile(settingsFile) else {
+                // Editors that save by deleting and writing anew leave a
+                // moment without the file: that must not remove every
+                // domain. Removing all mounts takes an empty "mounts" list.
+                guard activated.isEmpty else {
+                    configError = L("The config file is missing.")
+                    return ReloadResult(activated: [], removed: [], error: configError)
+                }
                 configError = nil
                 return await apply(Settings(mounts: []), activateAll: activateAll)
             }
@@ -93,13 +100,17 @@ public actor MountRegistry {
                 if !AliasCheck.isDefined(alias: m.host, sshG: output, userConfig: userConfig) {
                     e.aliasError = L("The host alias is not defined in ~/.ssh/config.")
                 } else if e.effective?.usesProxy == true {
+                    // Often only in some networks (Match exec): the mount
+                    // waits, it is not removed (review of D27).
                     e.aliasError = L("ProxyJump and ProxyCommand are not supported.")
+                    e.keepsActivation = true
                 } else if e.effective?.target == nil {
                     e.aliasError = L("ssh -G names no user and host for this alias.")
+                    e.keepsActivation = true
                 }
             } else {
                 e.aliasError = L("ssh -G failed for this alias.")
-                e.sshFailed = true
+                e.keepsActivation = true
             }
             newEntries[m.name] = e
         }
@@ -129,7 +140,7 @@ public actor MountRegistry {
         // inactive. A failed `ssh -G` (a typo anywhere in the ssh config, a
         // timeout) says nothing about the alias: the mount is unusable until
         // it works again, but keeps its activation and its domain (audit B8).
-        for (name, e) in newEntries where e.aliasError != nil && !e.sshFailed && activated[name] != nil {
+        for (name, e) in newEntries where e.aliasError != nil && !e.keepsActivation && activated[name] != nil {
             activated[name] = nil
             removed.append(name)
         }
@@ -140,7 +151,9 @@ public actor MountRegistry {
         // Sessions follow the active set; a changed mount gets a new session.
         for (name, session) in sessions {
             let current = session.mount
-            if !isActive(name) || newEntries[name]?.mount != current {
+            // A reload that accepted a new target needs a session that
+            // expects it (review of D27).
+            if !isActive(name) || newEntries[name]?.mount != current || session.expectedTarget != activated[name]?.target {
                 await session.close()
                 sessions[name] = nil
             }

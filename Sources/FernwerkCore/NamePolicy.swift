@@ -33,7 +33,7 @@ public enum NamePolicy {
         guard let name = String(validating: bytes, as: UTF8.self) else { return .failure(.invalidUTF8) }
         if name == "." || name == ".." { return .failure(.dotOrDotDot) }
         var previous: Unicode.Scalar?
-        for s in name.unicodeScalars {
+        for s in withoutSubdivisionFlags(name).unicodeScalars {
             if isControl(s) { return .failure(.controlCharacter) }
             if isBidiOrInvisible(s, after: previous) { return .failure(.bidiOrInvisible) }
             previous = s
@@ -68,6 +68,9 @@ public enum NamePolicy {
         case 0x061C, 0x200E, 0x200F, 0x202A ... 0x202E, 0x2066 ... 0x2069: return true
         case 0x200B ... 0x200D, 0x2060, 0xFEFF: return true
         case 0xFE0E, 0xFE0F: return previous?.properties.isEmoji != true
+        // Ideographic variation sequences (Japanese names): after a Han
+        // character the selector picks a glyph variant (review of D27).
+        case 0xFE00 ... 0xFE0D, 0xE0100 ... 0xE01EF: return previous?.properties.isIdeographic != true
         default: break
         }
         if s.properties.isDefaultIgnorableCodePoint { return true }
@@ -75,6 +78,23 @@ public enum NamePolicy {
         case .format, .lineSeparator, .paragraphSeparator: return true
         default: return false
         }
+    }
+
+    /// The three flags written with tag characters. Tags anywhere else are
+    /// invisible text and stay refused.
+    static let subdivisionFlags: [String] = ["gbeng", "gbsct", "gbwls"].map { code in
+        var s = String.UnicodeScalarView()
+        s.append(Unicode.Scalar(0x1F3F4)!)
+        for c in code.unicodeScalars { s.append(Unicode.Scalar(0xE0000 + c.value)!) }
+        s.append(Unicode.Scalar(0xE007F)!)
+        return String(s)
+    }
+
+    static func withoutSubdivisionFlags(_ name: String) -> String {
+        guard name.unicodeScalars.contains(where: { $0.value == 0xE007F }) else { return name }
+        var out = name
+        for flag in subdivisionFlags { out = out.replacingOccurrences(of: flag, with: "\u{1F3F4}") }
+        return out
     }
 
     /// Two names that APFS (case-insensitive, normalization-insensitive)

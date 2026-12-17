@@ -621,12 +621,32 @@ The owner went through the open items of D26 one by one.
   any delete. The fix is a coalesced working-set signal after every create,
   modify and delete of the system's own. The live test found a second
   cause: `rm -rf` deletes the children first, each raising the folder's
-  tree counter, and then the folder with its earlier version. The tree
-  counter is therefore left out of the version comparison for deletes;
-  that every change in the subtree reached the system is what the
-  `confirmed` check already ensures, and the daemon's server check stays.
+  tree counter, and then the folder with its earlier version.
+  A first fix left the tree counter out of the version comparison, on the
+  claim that `confirmed` covers the subtree. **The independent review of
+  D27 refuted that:** `confirmed` says a change arrived, not that it was
+  the basis of the request; the children are not compared by version; and
+  `touch` gives a folder its new version only through the counter, so an
+  old request retried after a refusal would have been accepted and could
+  delete server contents the user never saw. Replaced the same day,
+  before any release: a second counter `seen` is the folder's version. It
+  rises with everything `tree` rises with, except the system's own
+  accepted deletes below the folder; `tree` stays for stale listings.
   Live test on a home server: folders created and deleted one second
   later, five times in a row, then the test folder itself; no refusal.
+- **Review of D27, further fixes:** a takeover on reimport also needs the
+  same modification time, not only the same size; a reload that accepts a
+  new target renews the session; a proxy or a missing target makes a mount
+  wait instead of removing it (often a proxy only in some networks); a
+  name too long to keep refuses a recursive delete instead of failing it;
+  cleanup events only for the files asked for; Japanese variation
+  sequences and the three tag flags are allowed again. A missing config
+  file no longer removes active mounts (editors that delete and rewrite);
+  an empty `mounts` list does.
+- **Accepted:** after `signalErrorResolved` an old failed upload can
+  replace a newer server version, as every upload does (last writer
+  wins). The soft hyphen U+00AD and the Mongolian selectors stay refused:
+  they are invisible and make two names look the same.
 - **D7, done for the tree.** Lab host names, addresses, the user name and
   home paths are replaced by placeholders (`example-host`, `192.0.2.10`,
   `/home/user`). **Before the first push**, the history must be rewritten
