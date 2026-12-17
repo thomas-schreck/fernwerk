@@ -584,3 +584,11 @@ Left for the owner (not changed):
 - Low, open: C8, C9 (paging of changes and of enumeration), C10
   (`mayAlreadyExist` without contents), C12, A7 (no upper bound for a
   download), A9 (more invisible characters), B11 (limits per connection).
+- Live test on a home server, 2026-12-17: C1 passed (local changes to a file and
+  to a folder removed on the server were uploaded again, nothing lost).
+  The refused delete of a folder with new server contents came from the
+  D23 version check, not from the new non-recursive branch; the folder
+  and its server file came back. That branch is still untested live.
+- Usability, open: a folder deleted within about 30 seconds of its
+  creation is refused (D23, working set not yet confirmed) and comes
+  back. Safe, but surprising.
