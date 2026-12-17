@@ -295,6 +295,17 @@ final class Provider: NSObject, NSFileProviderReplicatedExtension, @unchecked Se
             index += 4
         }
         signal(ItemDatabase.rootID)
+        // Uploads that failed for good (a full disk, a server error) wait for
+        // the file to change. A manual refresh is the user saying the cause
+        // may be gone: the system tries them again (D27). Not
+        // excludedFromSync, which would make it delete items on the server.
+        if let manager = NSFileProviderManager(for: domain) {
+            for code in [NSFileProviderError.Code.cannotSynchronize, .insufficientQuota] {
+                manager.signalErrorResolved(NSFileProviderError(code)) { [log] error in
+                    if let error { log.error("signalErrorResolved: \((error as NSError).code, privacy: .public)") }
+                }
+            }
+        }
         log.info("\(self.mount, privacy: .public): manual refresh of \(folders.count) folders")
     }
 

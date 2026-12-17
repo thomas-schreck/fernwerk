@@ -592,3 +592,44 @@ Left for the owner (not changed):
 - Usability, open: a folder deleted within about 30 seconds of its
   creation is refused (D23, working set not yet confirmed) and comes
   back. Safe, but surprising.
+
+## D27 — Owner decisions on the audit findings (2026-12-17)
+
+The owner went through the open items of D26 one by one.
+
+- **B3, done.** Activation binds the alias's target, `user@hostname:port`
+  from `ssh -G`. A changed target keeps the mount and its domain but makes
+  it inactive until `fernwerk reload`; status says so. The session checks
+  the target again right before each connection. State from before this
+  adopts the current target once.
+- **B9, done.** `LogLevel=ERROR` is pinned: a server's banner no longer
+  reaches status and doctor.
+- **B10, done.** Aliases with ProxyJump or ProxyCommand are refused. The
+  jump connection would run without the pinned options. Can be widened
+  later to one hop built by Fernwerk itself.
+- **D1, unchanged.** The EdDSA key stays shared with hexwerk and lesewerk
+  (SECURITY.md says so).
+- **C5, middle way.** Failed uploads stay final (`cannotSynchronize`), but
+  a manual refresh (`fernwerk refresh`, menu "Refresh") calls
+  `signalErrorResolved` for `cannotSynchronize` and `insufficientQuota`,
+  so the system tries them again. Never for `excludedFromSync`, which would
+  delete items on the server.
+- **The 30-second refusal.** Its cause was not the server: the system's
+  base version of a folder was old, because its own creates gave the
+  folder a new version that it only took from the working set at its next
+  poll. The daemon already compares the server with the known state before
+  any delete. The fix is a coalesced working-set signal after every create
+  and modify of the system's own; all checks stay.
+- **D7, done for the tree.** Lab host names, addresses, the user name and
+  home paths are replaced by placeholders (`example-host`, `192.0.2.10`,
+  `/home/user`). **Before the first push**, the history must be rewritten
+  once (file contents and commit messages) and re-signed; until then it
+  still contains them.
+- **Low findings, all fixed:** A7 (downloads bounded by free space), A9
+  (invisible characters by Unicode property, emoji presentation selector
+  allowed), A11 (APFS folds of U+1C80–U+1C88, long names dropped early,
+  interim frames must move on), B11 (64 files connections and 1024
+  requests overall, progress at most ten a second, config read without
+  blocking and only as a regular file), C8, C9, C10, C12, the upload into
+  a renamed folder, and old temporary files (C14). The `changed_at`
+  migration stays as it is: no version was shipped before it.
