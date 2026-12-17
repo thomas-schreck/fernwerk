@@ -36,7 +36,12 @@ func probe(_ name: String, extra: [Int32: Int32] = [:]) throws -> String {
         try Data("secret".utf8).write(to: secret)
         defer { try? FileManager.default.removeItem(at: secret) }
         #expect(try probe("open:" + secret.path) == "errno \(EPERM)")
-        #expect(try probe("open:" + NSHomeDirectory() + "/.ssh/config") == "errno \(EPERM)")
+        // Only where it exists (not on CI runners): a missing file answers
+        // ENOENT, which says nothing about the sandbox.
+        let sshConfig = NSHomeDirectory() + "/.ssh/config"
+        if FileManager.default.fileExists(atPath: sshConfig) {
+            #expect(try probe("open:" + sshConfig) == "errno \(EPERM)")
+        }
         #expect(try probe("open:/etc/hosts") == "errno \(EPERM)")
         #expect(try probe("list:/") == "errno \(EPERM)")
         #expect(try probe("list:" + NSHomeDirectory()) == "errno \(EPERM)")
