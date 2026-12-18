@@ -5,6 +5,15 @@ import ServiceManagement
 // First launch and every launch (plan 10.2, D4): register fernwerkd as a
 // login agent and create an example config if none exists. Then the menu.
 let agent = SMAppService.agent(plistName: "de.schreck-thomas.fernwerk.daemon.plist")
+let daemonJob = "gui/\(getuid())/de.schreck-thomas.fernwerk.daemon"
+// The agent can be enabled while launchd has no job for it: the cask's
+// uninstall step (also run by `brew reinstall` and `brew upgrade`) removes the
+// job, and Background Task Management still reports the agent enabled. Then
+// only registering it again brings fernwerkd back. launchctl exits with 113
+// for "Could not find service"; any other failure leaves the agent alone.
+if agent.status == .enabled && run("/bin/launchctl", ["print", daemonJob]) == 113 {
+    do { try agent.unregister() } catch { NSLog("Fernwerk: unregistering the agent failed: %@", "\(error)") }
+}
 if agent.status != .enabled {
     do { try agent.register() } catch { NSLog("Fernwerk: registering the agent failed: %@", "\(error)") }
 }
@@ -31,18 +40,22 @@ func afterUpdate() {
     guard UserDefaults.standard.string(forKey: "launchedBuild") != current else { return }
     let appex = Bundle.main.bundleURL.appending(path: "Contents/PlugIns/FernwerkProvider.appex").path
     run("/usr/bin/pluginkit", ["-a", appex])
-    run("/bin/launchctl", ["kickstart", "-k", "gui/\(getuid())/de.schreck-thomas.fernwerk.daemon"])
+    run("/bin/launchctl", ["kickstart", "-k", daemonJob])
     UserDefaults.standard.set(current, forKey: "launchedBuild")
 }
 
-func run(_ tool: String, _ arguments: [String]) {
+@discardableResult
+func run(_ tool: String, _ arguments: [String]) -> Int32 {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: tool)
     p.arguments = arguments
+    p.standardOutput = FileHandle.nullDevice
     do {
         try p.run()
         p.waitUntilExit()
+        return p.terminationStatus
     } catch {
         NSLog("Fernwerk: %@ failed: %@", tool, "\(error)")
+        return -1
     }
 }
