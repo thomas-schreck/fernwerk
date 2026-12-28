@@ -692,3 +692,16 @@ The owner went through the open items of D26 one by one.
   (`APPCAST=0` for `make dist`). Releases carry an SPDX SBOM, build
   provenance (also as `.intoto.jsonl`) and an SBOM attestation.
 - Homebrew cask `thomas-schreck/tap/fernwerk` (added after 0.1.0); the release workflow updates it with a deploy key of its own, like lesewerk. OpenSSF Best Practices: passing (project 18320).
+
+## D29 — Deleting large folders (2026-12-28)
+
+- **Progress.** A recursive delete sent nothing until its end, so the 45 s
+  watchdog ended the session in the middle of a large folder, with a part of
+  it deleted. The worker now reports its steps once a second (`.progress`,
+  checked by the daemon like that of a transfer).
+- **Frame size.** The list of known children (up to 10,000 paths) could
+  exceed the 1 MiB frame, which ended the session for all requests. Paths
+  are now sent sorted and without the prefix shared with the one before; the
+  request has a new number (13), so an old and a new binary never misread
+  each other. What still does not fit is refused before sending: the folder
+  comes back and the session goes on.

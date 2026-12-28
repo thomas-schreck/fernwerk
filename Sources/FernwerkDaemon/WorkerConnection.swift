@@ -122,6 +122,9 @@ public final class WorkerConnection: @unchecked Sendable {
             if nextID == 0 { nextID = 1 }
             return (id, request.encode(id: id))
         }
+        // Refused before sending: a frame that does not fit is no fault of the
+        // worker and must not end the session with all its other requests.
+        guard frame.count <= WorkerProtocol.maxFrame else { throw WorkerFailure(.refused, "too many items or too long paths") }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let failed: WorkerFailure? = lock.withLock {
@@ -311,7 +314,7 @@ public final class WorkerConnection: @unchecked Sendable {
             return true
         case (.realpath, .text): return true
         case (.remove, .done): return true
-        case (.removeTree, .count): return true
+        case (.removeTree, .count), (.removeTree, .progress): return true
         case (.cleanTemporary, .temporaryRemoved), (.cleanTemporary, .done): return true
         default: return false
         }

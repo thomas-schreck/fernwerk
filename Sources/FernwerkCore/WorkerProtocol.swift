@@ -106,7 +106,7 @@ public enum WorkerRequest: Sendable, Equatable {
         case .mkdir: 6
         case .rename: 7
         case .remove: 8
-        case .removeTree: 9
+        case .removeTree: 13  // 9 until 2026-12: full paths
         case .cancel: 10
         case .cleanTemporary: 11
         case .readRange: 12
@@ -300,9 +300,16 @@ extension WorkerRequest {
             w.string(p)
             expected.encode(&w)
             w.u32(UInt32(known.count))
-            for (k, v) in known.sorted(by: { $0.key < $1.key }) {
-                w.string(k)
-                v.encode(&w)
+            // Sorted, and each path without the bytes it shares with the one
+            // before: 10,000 full paths would not fit into a frame.
+            let sorted = known.map { (Array($0.key.utf8), $0.value) }.sorted { $0.0.lexicographicallyPrecedes($1.0) }
+            var previous: [UInt8] = []
+            for (path, version) in sorted {
+                let shared = zip(previous, path).prefix(while: { $0 == $1 }).count
+                w.u32(UInt32(shared))
+                w.data(Array(path[shared...]))
+                version.encode(&w)
+                previous = path
             }
         case .cancel(let target): w.u32(target)
         case .cleanTemporary(let paths):
@@ -335,13 +342,25 @@ extension WorkerRequest {
         case 6: request = .mkdir(path: try r.string(max: max))
         case 7: request = .rename(from: try r.string(max: max), to: try r.string(max: max), overwrite: try r.bool())
         case 8: request = .remove(path: try r.string(max: max), expected: try WorkerVersion.decode(&r))
-        case 9:
+        case 13:
             let p = try r.string(max: max)
             let expected = try WorkerVersion.decode(&r)
             let n = Int(try r.u32())
             guard n <= WorkerProtocol.maxKnownChildren else { throw ProtocolViolation("too many children") }
             var known: [String: WorkerVersion] = [:]
-            for _ in 0 ..< n { known[try r.string(max: max)] = try WorkerVersion.decode(&r) }
+            var previous: [UInt8] = []
+            for i in 0 ..< n {
+                let shared = Int(try r.u32())
+                guard shared <= previous.count else { throw ProtocolViolation("bad path prefix") }
+                let rest = try r.data(max: max - shared)
+                let path = Array(previous.prefix(shared)) + rest
+                guard i == 0 || previous.lexicographicallyPrecedes(path) else { throw ProtocolViolation("paths out of order") }
+                guard !path.contains(0), let key = String(validating: path, as: UTF8.self) else {
+                    throw ProtocolViolation("bad string")
+                }
+                known[key] = try WorkerVersion.decode(&r)
+                previous = path
+            }
             request = .removeTree(path: p, expected: expected, known: known)
         case 10: request = .cancel(target: try r.u32())
         case 11:
