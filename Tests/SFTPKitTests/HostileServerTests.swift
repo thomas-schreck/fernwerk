@@ -177,6 +177,91 @@ final class ScriptedServer: @unchecked Sendable {
         #expect(await s.client.isClosed)
     }
 
+    /// The server answers fsync only after writing out a whole upload.
+    @Test func fsyncMayTakeLongerThanMetadata() async throws {
+        var c = Self.fast()
+        c.fsyncTimeout = .seconds(30)
+        let s = ScriptedServer(configuration: c)
+        _ = try await s.handshake()
+        let result = Task { try await s.client.fsync(Handle(bytes: [1])) }
+        let p = try await s.receive()
+        try await Task.sleep(for: .milliseconds(700))
+        s.sendStatus(id: ScriptedServer.id(p))
+        try await result.value
+    }
+
+    /// Without `posix-rename` the target is removed first. If the rename then
+    /// fails, the temporary file is the only copy: it stays, and the owner is
+    /// told to forget it before the target goes.
+    @Test func keepsTheTemporaryFileWhenTheTargetIsGone() async throws {
+        struct Empty: DataSource {
+            func size() throws -> UInt64 { 0 }
+            func read(at offset: UInt64, count: Int) throws -> [UInt8] { [] }
+        }
+        let s = ScriptedServer()
+        _ = try await s.handshake()
+        let events = Recorder()
+        let upload = Task {
+            try await s.client.upload(from: Empty(), to: "/d/x", replacing: true, onTemporary: events.add)
+        }
+        var types: [UInt8] = []
+        for _ in 0 ..< 8 {
+            let p = try await s.receive()
+            types.append(p[0])
+            let id = ScriptedServer.id(p)
+            switch p[0] {
+            case PacketType.lstat, PacketType.fstat: s.sendAttrs(id: id, Attributes(permissions: 0o100644))
+            case PacketType.open:
+                s.send(PacketType.handle) { w in
+                    w.u32(id)
+                    w.string([9])
+                }
+            case PacketType.remove:
+                #expect(events.values.count == 2)
+                s.sendStatus(id: id)
+            case PacketType.rename: s.sendStatus(id: id, code: StatusCode.failure)
+            default: s.sendStatus(id: id)
+            }
+        }
+        #expect(
+            types == [
+                PacketType.lstat, PacketType.open, PacketType.fstat, PacketType.fsetstat, PacketType.close, PacketType.lstat,
+                PacketType.remove, PacketType.rename,
+            ])
+        // Not another REMOVE: the next packet is the one asked for here.
+        let next = Task { try await s.client.lstat("/y") }
+        let p = try await s.receive()
+        #expect(p[0] == PacketType.lstat)
+        s.sendAttrs(id: ScriptedServer.id(p), Attributes(permissions: 0o100644))
+        _ = try await next.value
+        await #expect(throws: SFTPError.failure("")) { try await upload.value }
+        guard case .created(let name) = events.values.first else {
+            Issue.record("no temporary file")
+            return
+        }
+        #expect(events.values == [.created(name), .removed(name)])
+    }
+
+    /// Chunks finish in parallel; the first report is held up here until the
+    /// second chunk is counted.
+    @Test func progressNeverGoesBack() {
+        let entered = DispatchSemaphore(value: 0)
+        let seen = Recorder()
+        let counter = ProgressCounter(total: 2) { done, _ in
+            if done == 1 {
+                entered.signal()
+                usleep(200_000)
+            }
+            seen.add(.created(String(done)))
+        }
+        let group = DispatchGroup()
+        DispatchQueue.global().async(group: group) { counter.add(1) }
+        entered.wait()
+        counter.add(1)
+        group.wait()
+        #expect(seen.values == [.created("1"), .created("2")])
+    }
+
     @Test func connectTimesOut() async throws {
         let s = ScriptedServer(configuration: Self.fast())
         await #expect(throws: SFTPError.timeout) { try await s.client.connect() }

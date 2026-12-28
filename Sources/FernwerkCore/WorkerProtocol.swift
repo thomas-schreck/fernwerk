@@ -18,6 +18,9 @@ public enum WorkerProtocol {
     public static let entriesPerFrame = 2000
     public static let maxKnownChildren = 10_000
     public static let maxTemporaryPaths = 1000
+    /// Transfers a worker runs at once. The daemon sends no more: one that
+    /// waited in the worker would be silent and run into the watchdog.
+    public static let maxTransfers = 4
 }
 
 public enum WorkerFileType: UInt8, Sendable, Codable {

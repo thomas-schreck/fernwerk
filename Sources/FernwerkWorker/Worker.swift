@@ -36,6 +36,8 @@ public final class Worker: @unchecked Sendable {
             // Without the sandbox the worker does not touch any input.
             _exit(Exit.sandbox.rawValue)
         }
+        var configuration = configuration
+        configuration.maxTransfers = WorkerProtocol.maxTransfers
         let socket = FrameSocket(fd: control)
         let client = SFTPClient(
             transport: FileDescriptorTransport(readFD: sftpIn, writeFD: sftpOut), configuration: configuration)

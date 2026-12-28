@@ -705,3 +705,38 @@ The owner went through the open items of D26 one by one.
   request has a new number (13), so an old and a new binary never misread
   each other. What still does not fit is refused before sending: the folder
   comes back and the session goes on.
+
+## D30 — Small findings of the code audit (2026-12-28)
+
+- **Progress in order.** Chunks of a transfer finish in parallel, and the
+  value was sent after the lock was released, so a smaller one could follow
+  a larger one; the daemon then ended the session ("progress went back").
+  It is now sent under the lock.
+- **Time limits.** `fsync` gets 75 s instead of the 30 s of metadata, just
+  below the daemon's 90 s for a transfer without a frame. More would need a
+  sign of life during the wait, and OpenSSH's sftp-server answers nothing
+  else meanwhile, so another request of the mount still ends the session
+  after its 30 s. A fifth transfer now waits in the daemon and is sent when
+  one of the four ends; in the worker it was silent, and the watchdog ended
+  the session.
+- **ssh options.** `VerifyHostKeyDNS=no` (with `yes`, ssh trusts a signed
+  SSHFP record without a known_hosts entry) and
+  `GSSAPIDelegateCredentials=no` are pinned. `ProxyCommand=none` and
+  `ProxyJump=none` too: they change nothing for aliases that pass the check
+  of B10 (D27), but hold if the config changes between it and the
+  connection. `ssh -G` runs without them, so a proxy is still seen and
+  refused.
+- **Packages.** `.workflow`, `.saver` and `.scptd` folders are hidden like
+  those of D13. Flat files that act when opened (`.terminal`, `.pkg`, disk
+  images) stay visible: D13 is about folders, D19 accepted the missing
+  quarantine, and any list of such types would be incomplete. SECURITY.md
+  claimed more than that and now names them.
+- **ssh's stderr.** After the worker's `ready` every line counts as remote
+  output, and none is read as an authentication problem: the server can
+  write to the same stream. The price is that ssh's own last words on a
+  lost connection are labelled remote as well. Before `ready` the two can
+  still not be told apart for sure.
+- **Replace without `posix-rename`.** If the rename fails after the old
+  file was removed, the temporary file stays, since it is the only copy on
+  the server. The daemon forgets its name before the REMOVE, so it is
+  neither hidden nor cleaned up on the next connection.

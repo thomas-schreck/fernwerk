@@ -8,9 +8,10 @@ public enum NamePolicy {
     public static let maxNameBytes = 255
 
     /// Package extensions: such directories are not shown (D13), so nothing
-    /// from a server can be started as an application from the Finder.
+    /// from a server can be started as an application from the Finder. Also
+    /// what the Finder installs or opens as a script bundle (D30).
     static let packageExtensions: Set<String> = [
-        "app", "bundle", "pkg", "mpkg", "prefpane", "kext", "plugin", "osax",
+        "app", "bundle", "pkg", "mpkg", "prefpane", "kext", "plugin", "osax", "workflow", "saver", "scptd",
     ]
 
     public enum Rejection: Error, Equatable, Sendable {
@@ -25,7 +26,8 @@ public enum NamePolicy {
     }
 
     /// Checks a name as the server sent it. `isDirectory` enables the package
-    /// rule, which only applies to folders (a file named `x.app` is harmless).
+    /// rule, which only applies to folders (a file named `x.app` is harmless; flat
+    /// files that act when opened, such as `.terminal`, are shown, D30).
     public static func check(_ bytes: [UInt8], isDirectory: Bool) -> Result<String, Rejection> {
         if bytes.isEmpty { return .failure(.empty) }
         if bytes.count > maxNameBytes { return .failure(.tooLong) }

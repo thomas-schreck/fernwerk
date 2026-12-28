@@ -51,7 +51,8 @@ public final class WorkerConnection: @unchecked Sendable {
     private var pending: [UInt32: Pending] = [:]
     private var nextID: UInt32 = 1
     private var ended: WorkerFailure?
-    private var stderrLines: [String] = []
+    private var stderrLines: [SSHStderr.Line] = []
+    private var ready = false
     private var exits: [DispatchSourceProcess] = []
     private var watchdog: DispatchSourceTimer?
     private var onEnd: (@Sendable (WorkerFailure) -> Void)?
@@ -104,7 +105,7 @@ public final class WorkerConnection: @unchecked Sendable {
     }
 
     /// The last 20 lines ssh wrote to stderr.
-    public var stderrTail: [String] { lock.withLock { stderrLines } }
+    public var stderrTail: [SSHStderr.Line] { lock.withLock { stderrLines } }
 
     public var isEnded: Bool { lock.withLock { ended != nil } }
 
@@ -196,7 +197,9 @@ public final class WorkerConnection: @unchecked Sendable {
             }
         }
         switch result {
-        case .success(let dir): return dir
+        case .success(let dir):
+            lock.withLock { ready = true }
+            return dir
         case .failure(let f):
             let classified = classify(f)
             end(classified)
@@ -210,11 +213,11 @@ public final class WorkerConnection: @unchecked Sendable {
         // Give the stderr reader a moment to collect ssh's last words.
         usleep(100_000)
         let lines = stderrTail
-        if let line = lines.last(where: SSHStderr.isAuthenticationProblem) {
-            return WorkerFailure(.notAuthenticated, line)
+        if let line = lines.last(where: \.isAuthenticationProblem) {
+            return WorkerFailure(.notAuthenticated, line.text)
         }
-        if f.code == .connectionLost, let line = lines.last(where: SSHStderr.isLocalClientLine) {
-            return WorkerFailure(.connectionLost, line)
+        if f.code == .connectionLost, let line = lines.last(where: \.isLocalClientLine) {
+            return WorkerFailure(.connectionLost, line.text)
         }
         return f
     }
@@ -378,7 +381,7 @@ public final class WorkerConnection: @unchecked Sendable {
         let line = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty else { return }
         lock.withLock {
-            stderrLines.append(line)
+            stderrLines.append(SSHStderr.Line(line, duringSession: ready))
             if stderrLines.count > 20 { stderrLines.removeFirst(stderrLines.count - 20) }
         }
     }

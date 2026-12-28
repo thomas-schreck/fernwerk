@@ -73,7 +73,9 @@ extension SFTPClient {
     }
 
     public func fsync(_ handle: Handle) async throws {
-        _ = try await extended(ServerInfo.fsync, expectReply: false) { $0.string(handle.bytes) }
+        _ = try await extended(ServerInfo.fsync, expectReply: false, timeout: configuration.fsyncTimeout) {
+            $0.string(handle.bytes)
+        }
     }
 
     static let maxKeptName = 255

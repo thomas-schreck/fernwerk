@@ -4,8 +4,9 @@ import Foundation
 /// option and command-line options come first, so these always win over
 /// `~/.ssh/config` (D6). They make sure a long-lived background connection
 /// carries nothing but SFTP, whatever the user's config says for the host:
-/// no control socket (D12), no agent or X11 forwarding, no port forwards, no
-/// local or remote commands, no TOFU or silent host key updates.
+/// no control socket (D12), no agent, Kerberos or X11 forwarding, no port
+/// forwards, no local or remote commands, no TOFU, no host keys from DNS and
+/// no silent host key updates.
 public enum SSHCommand {
     public static let executable = "/usr/bin/ssh"
 
@@ -14,8 +15,12 @@ public enum SSHCommand {
         ("ControlMaster", "no"),
         ("ControlPath", "none"),
         ("StrictHostKeyChecking", "yes"),
+        // With "yes", ssh trusts a DNSSEC-signed SSHFP record for a key that
+        // is not in known_hosts.
+        ("VerifyHostKeyDNS", "no"),
         ("UpdateHostKeys", "no"),
         ("ForwardAgent", "no"),
+        ("GSSAPIDelegateCredentials", "no"),
         ("ForwardX11", "no"),
         ("ForwardX11Trusted", "no"),
         ("ClearAllForwardings", "yes"),
@@ -23,6 +28,10 @@ public enum SSHCommand {
         ("PermitLocalCommand", "no"),
         ("RemoteCommand", "none"),
         ("RequestTTY", "no"),
+        // Aliases with a proxy are refused (B10); this holds if the config
+        // changes between that check and the connection.
+        ("ProxyCommand", "none"),
+        ("ProxyJump", "none"),
         ("ServerAliveInterval", "15"),
         ("ServerAliveCountMax", "3"),
         ("ConnectTimeout", "20"),
