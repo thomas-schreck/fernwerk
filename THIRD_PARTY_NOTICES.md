@@ -228,7 +228,7 @@ only.
     otherwise be required by Sections 4(a), 4(b) and 4(d) of the License.
 ```
 
-## Sparkle 2.11.0
+## Sparkle 2.11.1
 
 MIT, with the parts it includes under their own licenses, all listed in
 Sparkle's license file below. `Sparkle.framework` with its XPC services is

@@ -16,13 +16,8 @@ jobs:
     # may use and the maintainer approves (Settings → Environments).
     environment: release
     env:
-      # Developer ID signing and notarization (App Store Connect API key).
+      # Developer ID signing. Secrets are not set here: each step gets only its own.
       SIGN_ID: "Developer ID Application: Thomas Schreck (BZ2FAUGS9B)"
-      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
-      NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
-      # Deploy key with write access to thomas-schreck/homebrew-tap; without
-      # it the tap update is skipped.
-      TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
     permissions:
       contents: write        # create the release
       id-token: write        # build provenance
@@ -50,6 +45,8 @@ jobs:
           DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
           DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
           NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
           for v in DEVELOPER_ID_P12 DEVELOPER_ID_P12_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER_ID; do
             [ -n "${!v}" ] || { echo "$v missing" >&2; exit 1; }
@@ -72,6 +69,9 @@ jobs:
       # refuses build number 1 with updates (Makefile check-dist), hence +1;
       # the appcast is written in its own step, the only one with the key.
       - name: Build artifacts
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
           echo "BUILD=$(( ${{ github.run_number }} + 1 ))" >> "$GITHUB_ENV"
           make dist VERSION="${GITHUB_REF_NAME#v}" BUILD="$(( ${{ github.run_number }} + 1 ))" UPDATES=1 APPCAST=0 SIGN_ID="$SIGN_ID"
@@ -83,7 +83,9 @@ jobs:
           app=dist/Fernwerk.app
           codesign --verify --strict --deep "$app"
           codesign -dv "$app" 2>&1 | grep -q 'TeamIdentifier=BZ2FAUGS9B'
-          ! codesign -d --entitlements - "$app" | grep -q disable-library-validation
+          # Not "! … | grep": bash -e ignores a failing "!" command.
+          ents=$(codesign -d --entitlements - --xml "$app")
+          case "$ents" in *disable-library-validation*) echo "library validation is off"; exit 1 ;; esac
           xcrun stapler validate "$app"
           spctl --assess --type execute "$app"
           test "$(/usr/libexec/PlistBuddy -c 'Print FernwerkUpdates' "$app/Contents/Info.plist")" = true
@@ -176,8 +178,13 @@ jobs:
 
       # Pre-releases stay out of the tap.
       - name: Update Homebrew tap
-        if: env.TAP_DEPLOY_KEY != '' && !contains(github.ref_name, '-')
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          # Deploy key with write access to thomas-schreck/homebrew-tap; without
+          # it the tap update is skipped.
+          TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
         run: |
+          [ -n "$TAP_DEPLOY_KEY" ] || { echo "TAP_DEPLOY_KEY missing, tap not updated"; exit 0; }
           v="${GITHUB_REF_NAME#v}"
           key="$RUNNER_TEMP/tap_key"
           printf '%s\n' "$TAP_DEPLOY_KEY" > "$key"
