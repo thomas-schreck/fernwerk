@@ -67,6 +67,27 @@ import Testing
         #expect(ContinuousClock.now - start < .seconds(5))
     }
 
+    /// A delete too large for a frame is refused; the session goes on.
+    @Test func oversizedRequestKeepsSession() async throws {
+        let c = try await connect("silent")
+        var known: [String: WorkerVersion] = [:]
+        for i in 0 ..< 5000 {
+            known["\(i)" + String(repeating: "x", count: 250)] = WorkerVersion(type: .file, size: 0, mtime: 0)
+        }
+        let request = WorkerRequest.removeTree(
+            path: "/srv/d", expected: WorkerVersion(type: .directory, size: 0, mtime: 0), known: known)
+        await #expect(throws: WorkerFailure(.refused, "too many items or too long paths")) { try await c.call(request) }
+        #expect(!c.isEnded)
+        c.terminate()
+    }
+
+    @Test func removeTreeMayReportProgress() {
+        let request = WorkerRequest.removeTree(
+            path: "/srv/d", expected: WorkerVersion(type: .directory, size: 0, mtime: 0), known: [:])
+        #expect(WorkerConnection.allowed(.progress(done: 1, total: 4), for: request))
+        #expect(!WorkerConnection.allowed(.progress(done: 1, total: 4), for: .list(path: "/srv")))
+    }
+
     /// Names and links from a hostile worker are filtered as from a hostile server.
     @Test func hostileNamesAreHidden() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fernwerk-state-\(UUID().uuidString)")

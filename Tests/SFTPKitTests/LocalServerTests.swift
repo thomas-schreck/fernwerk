@@ -296,6 +296,25 @@ func sha256(_ path: String) throws -> String {
         #expect(try s.read("tree/a") == "1")
     }
 
+    @Test func recursiveDeleteReportsProgress() async throws {
+        let s = try await LocalServer.start()
+        defer { Task { await s.stop() } }
+        for i in 0 ..< 5 {
+            try FileManager.default.createDirectory(atPath: s.path("tree/d\(i)/e"), withIntermediateDirectories: true)
+            try s.write("tree/d\(i)/f", "1")
+        }
+        let seen = Recorder()
+        let count = try await s.client.removeTree(s.path("tree"), progressInterval: .zero) { _, _ in
+            true
+        } progress: { steps in
+            seen.add(.created(String(steps)))
+        }
+        #expect(count == 15)
+        // 15 entries, 11 folders listed, checked and removed, 5 files removed.
+        #expect(seen.values == (1 ... 53).map { TemporaryEvent.created(String($0)) })
+        #expect(53 <= SFTPClient.removeTreeSteps(entries: count))
+    }
+
     @Test func recursiveDeleteLimit() async throws {
         var c = ClientConfiguration()
         c.maxRecursiveDeleteEntries = 3

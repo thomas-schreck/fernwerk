@@ -12,10 +12,26 @@ extension SFTPClient {
     /// LSTAT, which narrows (but cannot close, SFTP v3 has no `openat`) the
     /// window in which another user could swap it for a symlink.
     ///
+    /// `progress` gets the number of steps done, at most once per
+    /// `progressInterval`: a large tree takes minutes, and the caller must be
+    /// able to tell that from a server that hangs. There are at most
+    /// `removeTreeSteps(entries:)` steps.
+    ///
     /// - Returns: the number of entries removed below `path`.
-    public func removeTree(_ path: String, approve: @Sendable (_ relative: String, _ attributes: Attributes) -> Bool)
-        async throws -> Int
-    {
+    public func removeTree(
+        _ path: String, progressInterval: Duration = .seconds(1),
+        approve: @Sendable (_ relative: String, _ attributes: Attributes) -> Bool,
+        progress: @Sendable (_ steps: Int) -> Void = { _ in }
+    ) async throws -> Int {
+        var steps = 0
+        var reported = ContinuousClock.now
+        func step() {
+            steps += 1
+            let now = ContinuousClock.now
+            guard now - reported >= progressInterval else { return }
+            reported = now
+            progress(steps)
+        }
         guard try await lstat(path).type == .directory else { throw SFTPError.refused("not a directory") }
 
         struct Directory {
@@ -54,8 +70,10 @@ extension SFTPClient {
                     } else {
                         directories[next].leaves.append(child)
                     }
+                    step()
                 }
                 next += 1
+                step()
             }
         } catch SFTPError.noSuchFile {
             throw SFTPError.refused("changed during delete")
@@ -67,16 +85,24 @@ extension SFTPClient {
                 throw SFTPError.refused("changed during delete")
             }
             guard type == .directory else { throw SFTPError.refused("directory changed") }
+            step()
             for leaf in dir.leaves {
                 do { try await remove(leaf) } catch SFTPError.noSuchFile {}
+                step()
             }
         }
         // Breadth-first order reversed: children before their parents.
         for dir in directories.reversed() {
             do { try await rmdir(dir.path) } catch SFTPError.noSuchFile {}
+            step()
         }
         return count
     }
+
+    /// The most steps `removeTree` takes for a tree of `entries` entries:
+    /// every entry is seen once and a file removed once; every directory, with
+    /// the top one, is listed, checked and removed.
+    public static func removeTreeSteps(entries: Int) -> Int { 4 * (entries + 1) }
 
     /// The minimum a name must satisfy before SFTPKit builds a path from it.
     static func isPlainName(_ name: String) -> Bool {

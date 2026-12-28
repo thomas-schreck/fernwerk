@@ -214,9 +214,14 @@ public final class Worker: @unchecked Sendable {
             guard current.type == .directory, Self.matches(current, expected) else {
                 throw SFTPError.refused("changed on the server")
             }
+            // Without a sign of life the daemon's watchdog would end the
+            // session in the middle of a large folder.
+            let total = UInt64(SFTPClient.removeTreeSteps(entries: known.count))
             let n = try await client.removeTree(path) { relative, attrs in
                 guard let v = known[relative] else { return false }
                 return Self.matches(Self.entry(attrs), v)
+            } progress: { [self] steps in
+                reply(id, .progress(done: min(UInt64(steps), total), total: total))
             }
             return .count(UInt32(n))
         case .cleanTemporary(let paths):

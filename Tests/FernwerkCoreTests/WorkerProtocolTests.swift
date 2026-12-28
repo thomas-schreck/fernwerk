@@ -36,6 +36,44 @@ import Testing
         }
     }
 
+    /// The largest delete with long paths fits into one frame.
+    @Test func largeRemoveTreeFits() throws {
+        let folder = (0 ..< 8).map { "a folder with a long name \($0)" }.joined(separator: "/")
+        var known: [String: WorkerVersion] = ["ä": WorkerVersion(type: .file, size: 1, mtime: 1)]
+        known["ö"] = WorkerVersion(type: .file, size: 2, mtime: 1)  // shares its first byte with "ä"
+        for i in known.count ..< WorkerProtocol.maxKnownChildren {
+            known["\(folder)/photo from the holidays \(i).jpeg"] = WorkerVersion(type: .file, size: UInt64(i), mtime: 9)
+        }
+        let request = WorkerRequest.removeTree(
+            path: "/srv", expected: WorkerVersion(type: .directory, size: 0, mtime: 1), known: known)
+        let frame = request.encode(id: 5)
+        #expect(frame.count <= WorkerProtocol.maxFrame)
+        let (_, decoded) = try WorkerRequest.decode(frame)
+        #expect(decoded == request)
+    }
+
+    @Test func removeTreePathsAreDecodedStrictly() {
+        func frame(_ paths: [(shared: UInt32, rest: [UInt8])]) -> [UInt8] {
+            var w = FrameWriter()
+            w.u8(13)
+            w.u32(1)
+            w.string("/d")
+            WorkerVersion(type: .directory, size: 0, mtime: 0).encode(&w)
+            w.u32(UInt32(paths.count))
+            for p in paths {
+                w.u32(p.shared)
+                w.data(p.rest)
+                WorkerVersion(type: .file, size: 0, mtime: 0).encode(&w)
+            }
+            return w.bytes
+        }
+        #expect(throws: Never.self) { try WorkerRequest.decode(frame([(0, [0x61]), (1, [0x62])])) }
+        #expect(throws: ProtocolViolation.self) { try WorkerRequest.decode(frame([(1, [0x61])])) }  // no such prefix
+        #expect(throws: ProtocolViolation.self) { try WorkerRequest.decode(frame([(0, [0x61]), (1, [])])) }  // twice
+        #expect(throws: ProtocolViolation.self) { try WorkerRequest.decode(frame([(0, [0x62]), (0, [0x61])])) }  // order
+        #expect(throws: ProtocolViolation.self) { try WorkerRequest.decode(frame([(0, [0xC3])])) }  // cut character
+    }
+
     @Test func strictDecoding() {
         #expect(throws: ProtocolViolation.self) { try WorkerReply.decode(WorkerReply.done.encode(id: 1) + [0]) }
         #expect(throws: ProtocolViolation.self) { try WorkerReply.decode([200, 0, 0, 0, 1]) }
