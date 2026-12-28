@@ -68,7 +68,10 @@ import Testing
     }
 
     @Test func packageDirectoriesOnly() {
-        for n in ["Evil.app", "x.APP", "y.Bundle", "z.pkg", "w.mpkg", "p.prefPane", "k.kext", "q.plugin", "o.osax"] {
+        for n in [
+            "Evil.app", "x.APP", "y.Bundle", "z.pkg", "w.mpkg", "p.prefPane", "k.kext", "q.plugin", "o.osax", "f.workflow",
+            "s.saver", "t.scptd",
+        ] {
             #expect(rejection(n, dir: true) == .package, "\(n)")
             #expect(rejection(n, dir: false) == nil, "\(n)")
         }
@@ -190,7 +193,8 @@ import Testing
         for o in [
             "BatchMode=yes", "ControlMaster=no", "ControlPath=none", "StrictHostKeyChecking=yes", "UpdateHostKeys=no",
             "ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes", "PermitLocalCommand=no", "RemoteCommand=none",
-            "RequestTTY=no", "Tunnel=no",
+            "RequestTTY=no", "Tunnel=no", "VerifyHostKeyDNS=no", "GSSAPIDelegateCredentials=no", "ProxyCommand=none",
+            "ProxyJump=none",
         ] {
             #expect(options.contains(o), "\(o)")
         }
@@ -209,6 +213,23 @@ import Testing
         #expect(AliasCheck.isDefined(alias: "server.example.org", sshG: dnsHost, userConfig: "Host=server.example.org\n"))
         #expect(!AliasCheck.isDefined(alias: "server.example.org", sshG: dnsHost, userConfig: "HostName server.example.org\n"))
         #expect(SSHEffectiveConfig(sshGOutput: viaHostName).summary == "alice@192.0.2.10:22")
+    }
+}
+
+@Suite struct SSHStderrTests {
+    /// The server can send text that looks like ssh's own once the session
+    /// is up. Compared without the label's text, which is translated.
+    @Test func nothingIsLocalDuringTheSession() {
+        for text in ["ssh: connect to host x port 22: Connection refused", "user@x: Permission denied (publickey)."] {
+            let before = SSHStderr.Line(text, duringSession: false)
+            let during = SSHStderr.Line(text, duringSession: true)
+            #expect(before.isLocalClientLine && !during.isLocalClientLine, "\(text)")
+            #expect(SSHStderr.display(before) == text)
+            #expect(SSHStderr.display(during) != text && SSHStderr.display(during).hasSuffix(text))
+        }
+        #expect(SSHStderr.Line("Permission denied (publickey).", duringSession: false).isAuthenticationProblem)
+        #expect(!SSHStderr.Line("Permission denied (publickey).", duringSession: true).isAuthenticationProblem)
+        #expect(!SSHStderr.Line("motd", duringSession: false).isLocalClientLine)
     }
 }
 

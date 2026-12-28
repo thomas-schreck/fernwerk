@@ -89,16 +89,21 @@ Command-line options win over `~/.ssh/config`, so these always apply:
 
 ```
 -T -o BatchMode=yes -o ControlMaster=no -o ControlPath=none
--o StrictHostKeyChecking=yes -o UpdateHostKeys=no
--o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no
+-o StrictHostKeyChecking=yes -o VerifyHostKeyDNS=no -o UpdateHostKeys=no
+-o ForwardAgent=no -o GSSAPIDelegateCredentials=no
+-o ForwardX11=no -o ForwardX11Trusted=no
 -o ClearAllForwardings=yes -o Tunnel=no
 -o PermitLocalCommand=no -o RemoteCommand=none -o RequestTTY=no
+-o ProxyCommand=none -o ProxyJump=none
 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=20
+-o LogLevel=ERROR
 -s -- <alias> sftp
 ```
 
 Everything else comes from your ssh config: User, HostName, Port,
-IdentityFile, IdentityAgent, ProxyJump, ciphers, known_hosts files.
+IdentityFile, IdentityAgent, ciphers, known_hosts files. An alias with
+`ProxyJump` or `ProxyCommand` is refused: the connection to the jump host
+would run without these options.
 
 ## Using it
 
@@ -110,7 +115,13 @@ IdentityFile, IdentityAgent, ProxyJump, ciphers, known_hosts files.
   someone added a file on the server meanwhile, the delete is refused.
 - Writing replaces a file through a temporary file (`.fernwerk-….part`,
   mode 0600) and a rename, so a broken transfer never leaves a half-written
-  file. The last writer wins; there is no conflict detection.
+  file. The last writer wins; there is no conflict detection. (On a server
+  without the `posix-rename` extension, which OpenSSH has, the old file is
+  removed first. If the rename then fails, the `.part` file stays and holds
+  the new contents.)
+- New files get mode 0644 on the server, whatever its umask says: everyone
+  with access to the folder there can read them. A file you replace keeps
+  its mode if it was yours, otherwise it becomes 0644 too.
 - Copying into a Fernwerk folder finishes at once in the Finder; the upload
   runs afterwards in the background (the menu shows it). "Cancel transfer"
   in the menu (or `fernwerk cancel <id>`) stops the upload of a new file:
@@ -142,8 +153,8 @@ options Fernwerk overrides, and opens a test session (no remote commands).
 
 - SFTP only, with key authentication through the ssh-agent.
 - Symlinks are shown only if they point inside the mount; others are
-  hidden. Package directories (`.app` and similar) are hidden; you cannot
-  start applications from a mount.
+  hidden. Package directories (`.app`, `.workflow` and similar) are hidden;
+  you cannot start applications from a mount.
 - Names with control, bidi or zero-width characters, names that collide
   with another name in the Finder's eyes, and names over 255 bytes are
   hidden.

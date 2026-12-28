@@ -79,15 +79,16 @@ final class ProgressCounter: @unchecked Sendable {
         self.report = report
     }
 
+    /// Reports under the lock: chunks finish in parallel, and a smaller value
+    /// sent after a larger one would end the session ("progress went back").
     func add(_ n: Int) {
         let now = ContinuousClock.now
-        let value: UInt64? = lock.withLock {
+        lock.withLock {
             done += UInt64(n)
-            guard last == nil || now - last! >= .milliseconds(250) || done == total else { return nil }
+            guard last == nil || now - last! >= .milliseconds(250) || done == total else { return }
             last = now
-            return done
+            report(done, total)
         }
-        if let value { report(value, total) }
     }
 }
 
@@ -96,6 +97,7 @@ public enum TemporaryEvent: Sendable, Hashable {
     /// The uid the server gave the temporary file: only a file with this
     /// owner is removed as a leftover later (plan 7.6).
     case owner(String, uid: UInt32)
+    /// Gone, or not a leftover any more: it must not be hidden or removed.
     case removed(String)
 }
 
@@ -186,6 +188,7 @@ extension SFTPClient {
             onTemporary(.created(temporary))
 
             var renamed = false
+            var targetRemoved = false
             // See download: a handle is closed once (audit A3).
             var closed = false
             do {
@@ -221,7 +224,12 @@ extension SFTPClient {
                 } else {
                     // Gap between REMOVE and RENAME without the extension (documented).
                     guard try await lstat(path).type == .file else { throw SFTPError.refused("target is not a regular file") }
+                    // From here on the temporary file can be the only copy on
+                    // the server, so the owner forgets it before the REMOVE:
+                    // no cleanup after a lost connection may delete it.
+                    onTemporary(.removed(temporary))
                     try await remove(path)
+                    targetRemoved = true
                     try await rename(temporary, to: path)
                 }
                 renamed = true
@@ -231,7 +239,7 @@ extension SFTPClient {
             } catch {
                 if !renamed {
                     if !closed { try? await close(handle) }
-                    if (try? await remove(temporary)) != nil { onTemporary(.removed(temporary)) }
+                    if !targetRemoved, (try? await remove(temporary)) != nil { onTemporary(.removed(temporary)) }
                 }
                 throw error
             }

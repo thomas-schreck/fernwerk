@@ -35,11 +35,14 @@ public actor MountSession {
     private var root: String?
     private var lastUse = ContinuousClock.now
     private var inFlight = 0
+    private(set) var activeTransfers = 0
+    private var transferWaiters: [(id: Int, continuation: CheckedContinuation<Bool, Never>)] = []
+    private var lastTransferWaiter = 0
     private var closed = false
     private var idleTask: Task<Void, Never>?
     public private(set) var state: State = .idle
     public private(set) var lastError: RemoteError?
-    public private(set) var lastStderr: [String] = []
+    public private(set) var lastStderr: [SSHStderr.Line] = []
     private var temporary: [String: UInt32?] = [:]
     private var onStateChange: (@Sendable (String, State) -> Void)?
 
@@ -288,6 +291,9 @@ public actor MountSession {
         // is repeated once on a new connection. Nothing else is repeated.
         inFlight += 1
         defer { inFlight -= 1 }
+        let isTransfer = descriptor != nil
+        if isTransfer { try await takeTransferSlot() }
+        defer { if isTransfer { releaseTransferSlot() } }
         for attempt in 1 ... 2 {
             let c = try await connected()
             // Cancelled while the mount was connecting: the request must not
@@ -311,6 +317,41 @@ public actor MountSession {
         if case .failure(let f) = reply { throw RemoteError.from(f) }
         return reply
     }
+
+    /// Waits while `maxTransfers` transfers are with the worker. The wait has
+    /// no time limit, as the running ones have theirs, but it can be cancelled.
+    private func takeTransferSlot() async throws(RemoteError) {
+        if activeTransfers < WorkerProtocol.maxTransfers {
+            activeTransfers += 1
+            return
+        }
+        lastTransferWaiter += 1
+        let id = lastTransferWaiter
+        let granted = await withTaskCancellationHandler {
+            await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+                transferWaiters.append((id: id, continuation: c))
+            }
+        } onCancel: {
+            Task { await self.dropTransferWaiter(id) }
+        }
+        guard granted else { throw RemoteError(.cancelled) }
+    }
+
+    /// The slot goes to the next one waiting, in order.
+    private func releaseTransferSlot() {
+        if transferWaiters.isEmpty {
+            activeTransfers -= 1
+        } else {
+            transferWaiters.removeFirst().continuation.resume(returning: true)
+        }
+    }
+
+    private func dropTransferWaiter(_ id: Int) {
+        guard let i = transferWaiters.firstIndex(where: { $0.id == id }) else { return }
+        transferWaiters.remove(at: i).continuation.resume(returning: false)
+    }
+
+    var waitingTransfers: Int { transferWaiters.count }
 
     private func connected() async throws(RemoteError) -> WorkerConnection {
         // A closed session belongs to a mount that was removed or changed.

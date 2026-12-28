@@ -53,8 +53,9 @@ directly.
 Every connection is the system's `/usr/bin/ssh`, started with an argument
 list (never a shell) and these options, which win over `~/.ssh/config`:
 `BatchMode=yes`, `ControlMaster=no`, `StrictHostKeyChecking=yes`,
-`UpdateHostKeys=no`, `ForwardAgent=no`, no X11 or port forwarding, no
-local or remote commands, no TTY. The host is always a `Host` alias from
+`VerifyHostKeyDNS=no`, `UpdateHostKeys=no`, `ForwardAgent=no`,
+`GSSAPIDelegateCredentials=no`, no X11 or port forwarding, no proxy or jump
+host, no local or remote commands, no TTY. The host is always a `Host` alias from
 your config, passed after `--`. Fernwerk stores, logs or transmits no
 credentials and no host keys.
 
@@ -136,8 +137,14 @@ These are known and accepted:
 - **No quarantine.** macOS removes the `com.apple.quarantine` attribute
   from files in File Provider folders, so Gatekeeper does not ask before a
   downloaded document is opened. Files never get the executable bit and
-  package directories are hidden, which keeps programs from being started
-  directly from a mount.
+  package directories are hidden, so applications and plain executables do
+  not start from a mount. **This does not cover files that another program
+  acts on when you open them:** a `.terminal` file can run commands in
+  Terminal, a flat `.pkg` opens the Installer, a disk image or an archive
+  can contain programs. Such files are shown. Open them only if you trust
+  everyone who can write to that folder.
+- **New files are readable on the server.** They get mode 0644, not what
+  the server's umask says; during the upload the file has 0600.
 - **Local copies.** Files you open are cached on your disk (and included
   in Time Machine). Use FileVault.
 - **Homoglyphs.** Names that only look like other names are not detected.

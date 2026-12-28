@@ -254,12 +254,14 @@ launchd:
 /usr/bin/ssh -T
   -o BatchMode=yes
   -o ControlMaster=no -o ControlPath=none
-  -o StrictHostKeyChecking=yes -o UpdateHostKeys=no
-  -o ForwardAgent=no -o ForwardX11=no -o ForwardX11Trusted=no
+  -o StrictHostKeyChecking=yes -o VerifyHostKeyDNS=no -o UpdateHostKeys=no
+  -o ForwardAgent=no -o GSSAPIDelegateCredentials=no
+  -o ForwardX11=no -o ForwardX11Trusted=no
   -o ClearAllForwardings=yes -o Tunnel=no
   -o PermitLocalCommand=no -o RemoteCommand=none -o RequestTTY=no
+  -o ProxyCommand=none -o ProxyJump=none
   -o ServerAliveInterval=15 -o ServerAliveCountMax=3
-  -o ConnectTimeout=20
+  -o ConnectTimeout=20 -o LogLevel=ERROR
   -s -- <alias> sftp
 ```
 
@@ -512,7 +514,8 @@ Not enumerated (logged once per folder, counted in status):
 - containing bidi controls (U+061C, U+200E, U+200F, U+202A–U+202E,
   U+2066–U+2069) or zero-width characters (U+200B–U+200D, U+2060, U+FEFF);
 - package directories (`.app`, `.bundle`, `.pkg`, `.mpkg`, `.prefPane`,
-  `.kext`, `.plugin`, `.osax`, case-insensitive) (D13);
+  `.kext`, `.plugin`, `.osax`, `.workflow`, `.saver`, `.scptd`,
+  case-insensitive) (D13, D30);
 - Fernwerk's own recorded temporary files (7.6).
 
 Names that collide case-insensitively or after Unicode normalization:

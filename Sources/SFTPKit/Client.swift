@@ -9,6 +9,9 @@ public struct ClientConfiguration: Sendable {
     public var maxDataInFlight = 56
     public var metadataTimeout: Duration = .seconds(30)
     public var dataTimeout: Duration = .seconds(60)
+    /// The server answers fsync only when a whole upload is on its disk.
+    /// Below the daemon's 90 s without a frame for a transfer.
+    public var fsyncTimeout: Duration = .seconds(75)
     public var connectTimeout: Duration = .seconds(120)
     public var maxEntriesPerFolder = 100_000
     /// Requests in flight per transfer; `maxDataInFlight` caps all
@@ -239,7 +242,7 @@ public actor SFTPClient {
     }
 
     func request(
-        _ type: UInt8, expect: UInt8?, isData: Bool = false, maxData: Int? = nil,
+        _ type: UInt8, expect: UInt8?, isData: Bool = false, maxData: Int? = nil, timeout: Duration? = nil,
         _ payload: (inout WireWriter) -> Void
     ) async throws -> Reply {
         try await acquireSlot(isData: isData)
@@ -249,7 +252,7 @@ public actor SFTPClient {
         w.u8(type)
         w.u32(id)
         payload(&w)
-        let timeout = isData ? configuration.dataTimeout : configuration.metadataTimeout
+        let timeout = timeout ?? (isData ? configuration.dataTimeout : configuration.metadataTimeout)
         let entry = (deadline: ContinuousClock.now + timeout, isData: isData, maxData: maxData, expected: expect)
         let packet = Self.frame(w.bytes)
         return try await withCheckedThrowingContinuation { (c: CheckedContinuation<Reply, Error>) in
@@ -278,8 +281,11 @@ public actor SFTPClient {
         return try await body()
     }
 
-    func extended(_ name: String, expectReply: Bool, _ payload: (inout WireWriter) -> Void) async throws -> [UInt8] {
-        let reply = try await request(PacketType.extended, expect: expectReply ? PacketType.extendedReply : nil) { w in
+    func extended(
+        _ name: String, expectReply: Bool, timeout: Duration? = nil, _ payload: (inout WireWriter) -> Void
+    ) async throws -> [UInt8] {
+        let expected = expectReply ? PacketType.extendedReply : nil
+        let reply = try await request(PacketType.extended, expect: expected, timeout: timeout) { w in
             w.string(name)
             payload(&w)
         }
